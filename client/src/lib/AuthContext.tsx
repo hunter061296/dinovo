@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { api, getToken, setToken, clearToken } from "./api";
-import { disconnectSocket } from "./socket";
+import { disconnectSocket, withSocketPaused } from "./socket";
 import type { AuthUser } from "./types";
 
 interface AuthContextValue {
@@ -8,6 +8,7 @@ interface AuthContextValue {
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
   logout: () => void;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -35,13 +36,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(res.data.user);
   }
 
+  async function changePassword(currentPassword: string, newPassword: string) {
+    await withSocketPaused(async () => {
+      const res = await api.post<{ token: string }>("/auth/change-password", { currentPassword, newPassword });
+      setToken(res.data.token);
+    });
+  }
+
   function logout() {
     clearToken();
     disconnectSocket();
     setUser(null);
   }
 
-  return <AuthContext.Provider value={{ user, loading, login, logout }}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider value={{ user, loading, login, logout, changePassword }}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth() {

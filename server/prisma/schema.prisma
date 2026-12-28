@@ -54,6 +54,8 @@ model User {
   name         String
   role         Role     @default(HOST)
   isActive     Boolean  @default(true)
+  // Carried in every JWT; bumping it signs the user out everywhere (password change, deactivation).
+  tokenVersion Int      @default(0)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 

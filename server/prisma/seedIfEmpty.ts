@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { PrismaClient } from "@prisma/client";
 import { seedDatabase } from "./seedData";
+import { secureAccounts } from "../src/lib/secureAccounts";
 
 const prisma = new PrismaClient();
 
@@ -10,9 +11,11 @@ async function main() {
   const userCount = await prisma.user.count();
   if (userCount > 0) {
     console.log(`Database already has ${userCount} user(s) — skipping seed.`);
-    return;
+  } else {
+    await seedDatabase(prisma);
   }
-  await seedDatabase(prisma);
+  // The seed's logins are public (they're in the README), so they never survive a deploy.
+  await secureAccounts(prisma);
 }
 
 main()

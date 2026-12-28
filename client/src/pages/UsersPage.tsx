@@ -1,6 +1,9 @@
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AnimatePresence } from "motion/react";
 import { api } from "../lib/api";
+import { useAuth } from "../lib/AuthContext";
+import { ResetPasswordModal } from "../components/ResetPasswordModal";
 import type { AuthUser, Role } from "../lib/types";
 
 interface UserRow extends AuthUser {
@@ -10,6 +13,8 @@ interface UserRow extends AuthUser {
 
 export function UsersPage() {
   const queryClient = useQueryClient();
+  const { user: me } = useAuth();
+  const [resetting, setResetting] = useState<UserRow | null>(null);
   const { data: users, isLoading, isError } = useQuery<UserRow[]>({
     queryKey: ["users"],
     queryFn: () => api.get("/users").then((res) => res.data),
@@ -125,7 +130,15 @@ export function UsersPage() {
                       {u.isActive ? "Active" : "Deactivated"}
                     </span>
                   </td>
-                  <td className="px-4 py-2 text-right">
+                  <td className="whitespace-nowrap px-4 py-2 text-right">
+                    {u.id !== me?.id && (
+                      <button
+                        onClick={() => setResetting(u)}
+                        className="mr-4 text-xs font-medium text-accent-600 hover:underline"
+                      >
+                        Reset password
+                      </button>
+                    )}
                     <button
                       onClick={() => toggleActive.mutate(u)}
                       className="text-xs font-medium text-accent-600 hover:underline"
@@ -139,6 +152,10 @@ export function UsersPage() {
           </table>
         )}
       </div>
+
+      <AnimatePresence>
+        {resetting && <ResetPasswordModal key="reset-password" user={resetting} onClose={() => setResetting(null)} />}
+      </AnimatePresence>
     </div>
   );
 }

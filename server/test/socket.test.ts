@@ -2,7 +2,7 @@ import http from "http";
 import type { AddressInfo } from "net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { io as connect } from "socket.io-client";
-import { createSocketServer } from "../src/lib/socket";
+import { createSocketServer, disconnectUser, setIO } from "../src/lib/socket";
 import { prisma } from "../src/lib/prisma";
 import { makeUser } from "./helpers";
 
@@ -11,7 +11,7 @@ let url: string;
 
 beforeAll(async () => {
   httpServer = http.createServer();
-  createSocketServer(httpServer, "http://localhost");
+  setIO(createSocketServer(httpServer, "http://localhost"));
   await new Promise<void>((resolve) => httpServer.listen(0, resolve));
   url = `http://localhost:${(httpServer.address() as AddressInfo).port}`;
 });
@@ -50,5 +50,18 @@ describe("live-update socket", () => {
     const { token, user } = await makeUser("HOST");
     await prisma.user.update({ where: { id: user.id }, data: { isActive: false } });
     expect(await tryConnect({ token })).toMatch(/invalid session/i);
+  });
+
+  it("drops an already-connected screen when that user's session ends, and nobody else's", async () => {
+    const [leaving, staying] = await Promise.all([makeUser("HOST"), makeUser("HOST")]);
+    const open = (token: string) => connect(url, { auth: { token }, reconnection: false, transports: ["websocket"] });
+    const [a, b] = [open(leaving.token), open(staying.token)];
+    await Promise.all([a, b].map((s) => new Promise<void>((resolve) => s.on("connect", () => resolve()))));
+
+    const dropped = new Promise<string>((resolve) => a.on("disconnect", resolve));
+    disconnectUser(leaving.user.id);
+    expect(["io server disconnect", "transport close"]).toContain(await dropped);
+    expect(b.connected).toBe(true);
+    b.close();
   });
 });

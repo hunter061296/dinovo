@@ -13,6 +13,7 @@ export interface AuthTokenPayload {
   email: string;
   name: string;
   role: Role;
+  tokenVersion?: number;
 }
 
 export function signToken(payload: AuthTokenPayload): string {

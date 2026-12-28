@@ -38,6 +38,10 @@ services:
         generateValue: true
       - key: JWT_EXPIRES_IN
         value: 12h
+      # The first admin's password. Used only while an admin account still has the public default
+      # password from the README, i.e. on the first deploy — changing it later does nothing.
+      - key: ADMIN_PASSWORD
+        generateValue: true
       - key: CLIENT_ORIGIN
         value: https://dinovo-client.onrender.com
       # The restaurant's IANA timezone. Render servers run on UTC, and every "which day / which

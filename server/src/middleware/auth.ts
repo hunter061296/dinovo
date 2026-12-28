@@ -1,6 +1,8 @@
 import { Request, Response, NextFunction } from "express";
+import jwt from "jsonwebtoken";
 import { Role } from "@prisma/client";
-import { verifyToken, AuthTokenPayload } from "../lib/jwt";
+import type { AuthTokenPayload } from "../lib/jwt";
+import { resolveSession } from "../lib/session";
 
 declare global {
   namespace Express {
@@ -10,7 +12,7 @@ declare global {
   }
 }
 
-export function authenticate(req: Request, res: Response, next: NextFunction) {
+export async function authenticate(req: Request, res: Response, next: NextFunction) {
   const header = req.headers.authorization;
   const token = header?.startsWith("Bearer ") ? header.slice("Bearer ".length) : null;
 
@@ -18,12 +20,18 @@ export function authenticate(req: Request, res: Response, next: NextFunction) {
     return res.status(401).json({ error: "Missing authentication token" });
   }
 
+  let user: AuthTokenPayload | null;
   try {
-    req.user = verifyToken(token);
-    next();
-  } catch {
-    return res.status(401).json({ error: "Invalid or expired token" });
+    user = await resolveSession(token);
+  } catch (err) {
+    // Only a bad token means "signed out". A database hiccup must surface as a 500, or the client
+    // would throw away a perfectly good session.
+    if (err instanceof jwt.JsonWebTokenError) return res.status(401).json({ error: "Invalid or expired token" });
+    throw err;
   }
+  if (!user) return res.status(401).json({ error: "Invalid session" });
+  req.user = user;
+  next();
 }
 
 // Generic over the route's params type so a route like `router.patch("/:id", authorize(...), handler)`

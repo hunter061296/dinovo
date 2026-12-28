@@ -9,6 +9,7 @@ import { QuickSearch } from "./QuickSearch";
 import { ModalCloseButton } from "./Modal";
 import { useSocketConnected } from "../lib/socket";
 import { TimezoneMismatchBanner } from "./TimezoneMismatchBanner";
+import { ChangePasswordModal } from "./ChangePasswordModal";
 
 const navItems: { to: string; label: string; roles: Role[] }[] = [
   { to: "/", label: "Dashboard", roles: ["ADMIN", "MANAGER", "HOST"] },
@@ -33,6 +34,7 @@ function HamburgerIcon() {
 export function Layout() {
   const { user, logout } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [changingPassword, setChangingPassword] = useState(false);
   const socketConnected = useSocketConnected();
 
   const backdropDuration = useMotionDuration(DURATION.fast);
@@ -116,9 +118,23 @@ export function Layout() {
                   </NavLink>
                 ))}
               </div>
+              <div className="border-t border-gray-100 p-3 dark:border-gray-700">
+                <button
+                  onClick={() => {
+                    setSidebarOpen(false);
+                    setChangingPassword(true);
+                  }}
+                  className="w-full rounded-md px-3 py-2.5 text-left text-sm font-medium text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700"
+                >
+                  Change password
+                </button>
+              </div>
             </motion.nav>
           </>
         )}
+      </AnimatePresence>
+      <AnimatePresence>
+        {changingPassword && <ChangePasswordModal key="change-password" onClose={() => setChangingPassword(false)} />}
       </AnimatePresence>
 
       {!socketConnected && (

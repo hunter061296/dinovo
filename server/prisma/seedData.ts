@@ -1,5 +1,5 @@
 import { PrismaClient, TableShape, ReservationStatus } from "@prisma/client";
-import bcrypt from "bcrypt";
+import { hashPassword, PUBLIC_DEV_PASSWORD } from "../src/lib/passwords";
 import { addDaysToISODate, dayOfWeekForISODate, todayISODate, zonedDateTime } from "../src/lib/time";
 
 // Minutes-from-midnight helpers keep the pacing/shift math in Phase 8 simple integer arithmetic.
@@ -23,7 +23,7 @@ export async function seedDatabase(prisma: PrismaClient) {
 
   // ---------- Users ----------
   console.log("Seeding users...");
-  const passwordHash = await bcrypt.hash("password123", 10);
+  const passwordHash = await hashPassword(PUBLIC_DEV_PASSWORD);
   const admin = await prisma.user.create({
     data: { email: "admin@dinovo.test", passwordHash, name: "Alex Admin", role: "ADMIN" },
   });

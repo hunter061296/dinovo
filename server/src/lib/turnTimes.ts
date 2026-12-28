@@ -1,4 +1,4 @@
-import type { TurnTime } from "@prisma/client";
+import type { Prisma, TurnTime } from "@prisma/client";
 import { prisma } from "./prisma";
 
 // Used when no TurnTime rules are configured at all — the same flat 90 minutes the table
@@ -35,6 +35,6 @@ export function reservationDuration(
 
 // The rule set is tiny (a handful of brackets per shift), so it's loaded whole rather than queried
 // per lookup.
-export function loadTurnTimes(): Promise<TurnTimeRule[]> {
-  return prisma.turnTime.findMany({ select: { shiftId: true, maxPartySize: true, minutes: true } });
+export function loadTurnTimes(db: Prisma.TransactionClient = prisma): Promise<TurnTimeRule[]> {
+  return db.turnTime.findMany({ select: { shiftId: true, maxPartySize: true, minutes: true } });
 }
