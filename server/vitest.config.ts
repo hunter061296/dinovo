@@ -15,9 +15,6 @@ export default defineConfig({
     env: {
       DATABASE_URL: TEST_DATABASE_URL,
       JWT_SECRET: "test-secret",
-      // Deliberately not the machine's zone (CI and Render run in UTC), so timezone handling is
-      // actually exercised: a 9pm New York reservation is the next day in UTC.
-      RESTAURANT_TIMEZONE: "America/New_York",
     },
   },
 });

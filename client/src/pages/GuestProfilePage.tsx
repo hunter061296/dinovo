@@ -1,14 +1,23 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useParams } from "react-router-dom";
-import { api } from "../lib/api";
+import { AnimatePresence } from "motion/react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { api, apiErrorMessage } from "../lib/api";
+import { useAuth } from "../lib/AuthContext";
 import { SUGGESTED_TAGS, type GuestDetail } from "../lib/guests";
 import { STATUS_LABELS, STATUS_STYLES, formatOccasionDate, reservationTableLabel } from "../lib/reservations";
 import { TagBadge } from "../components/TagBadge";
+import { FormError, SECONDARY_BUTTON_CLASS } from "../components/FormField";
+import { EditGuestModal } from "../components/guests/EditGuestModal";
+import { MergeGuestModal } from "../components/guests/MergeGuestModal";
 
 export function GuestProfilePage() {
   const { id } = useParams<{ id: string }>();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const { user } = useAuth();
+  const isManager = user?.role === "ADMIN" || user?.role === "MANAGER";
+  const [modal, setModal] = useState<"edit" | "merge" | null>(null);
 
   const { data: guest, isLoading, isError } = useQuery<GuestDetail>({
     queryKey: ["guests", id],
@@ -36,6 +45,21 @@ export function GuestProfilePage() {
       api.patch(`/guests/${id}`, data),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["guests", id] }),
   });
+
+  const deleteGuest = useMutation({
+    mutationFn: () => api.delete(`/guests/${id}`),
+    onSuccess: () => {
+      navigate("/guests");
+      queryClient.removeQueries({ queryKey: ["guests", id] });
+      queryClient.invalidateQueries();
+    },
+  });
+
+  function confirmDelete() {
+    if (!guest) return;
+    const message = `Delete ${guest.firstName} ${guest.lastName}? Their name, contact details, tags and notes are erased for good. Past visits stay in your reports without their name.`;
+    if (confirm(message)) deleteGuest.mutate();
+  }
 
   function saveOccasion() {
     const month = occasionMonth.trim();
@@ -68,13 +92,38 @@ export function GuestProfilePage() {
         <Link to="/guests" className="text-sm text-accent-600 hover:underline">
           ← Back to Guestbook
         </Link>
-        <h1 className="mt-1 text-xl font-semibold text-gray-900 dark:text-gray-100">
-          {guest.firstName} {guest.lastName}
-        </h1>
-        <p className="text-sm text-gray-500 dark:text-gray-400">
-          {guest.phone || "No phone"} · {guest.email || "No email"}
-        </p>
+        <div className="mt-1 flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-semibold text-gray-900 dark:text-gray-100">
+              {guest.firstName} {guest.lastName}
+            </h1>
+            <p className="text-sm text-gray-500 dark:text-gray-400">
+              {guest.phone || "No phone"} · {guest.email || "No email"}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={() => setModal("edit")} className={SECONDARY_BUTTON_CLASS}>
+              Edit
+            </button>
+            {isManager && (
+              <>
+                <button type="button" onClick={() => setModal("merge")} className={SECONDARY_BUTTON_CLASS}>
+                  Merge duplicate
+                </button>
+                <button
+                  type="button"
+                  onClick={confirmDelete}
+                  disabled={deleteGuest.isPending}
+                  className="rounded-md border border-red-300 px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-60 dark:border-red-800 dark:text-red-300 dark:hover:bg-red-900/30"
+                >
+                  Delete
+                </button>
+              </>
+            )}
+          </div>
+        </div>
       </div>
+      <FormError message={apiErrorMessage(deleteGuest.error, "Failed to delete guest")} />
 
       <div className="grid grid-cols-2 gap-4 rounded-lg border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800 p-4 sm:grid-cols-3">
         <div>
@@ -236,6 +285,11 @@ export function GuestProfilePage() {
           </ul>
         )}
       </div>
+
+      <AnimatePresence>
+        {modal === "edit" && <EditGuestModal key="edit" guest={guest} onClose={() => setModal(null)} />}
+        {modal === "merge" && <MergeGuestModal key="merge" guest={guest} onClose={() => setModal(null)} />}
+      </AnimatePresence>
     </div>
   );
 }

@@ -31,6 +31,12 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   (error) => {
+    // The server questions a booking outside opening hours, on a closed day or far ahead. Handled
+    // here so every screen that books or moves a party asks the same way. Declining leaves the
+    // request failed, with the reason shown wherever that screen shows errors.
+    if (error.response?.data?.code === "CONFIRM_BOOKING_TIME" && confirm(`${error.response.data.error} Book it anyway?`)) {
+      return api.request({ ...error.config, data: { ...JSON.parse(error.config.data), confirmed: true } });
+    }
     if (error.response?.status === 401) {
       clearToken();
       if (window.location.pathname !== "/login") {

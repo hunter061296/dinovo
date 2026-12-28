@@ -9,9 +9,10 @@ import { QuickSearch } from "./QuickSearch";
 import { ModalCloseButton } from "./Modal";
 import { useSocketConnected } from "../lib/socket";
 import { TimezoneMismatchBanner } from "./TimezoneMismatchBanner";
+import { useRestaurant } from "../lib/restaurant";
 import { ChangePasswordModal } from "./ChangePasswordModal";
 
-const navItems: { to: string; label: string; roles: Role[] }[] = [
+const navItems: { to: string; label: string; roles: Role[]; platform?: boolean }[] = [
   { to: "/", label: "Dashboard", roles: ["ADMIN", "MANAGER", "HOST"] },
   { to: "/floor-plan", label: "Floor Plan", roles: ["ADMIN", "MANAGER", "HOST"] },
   { to: "/reservations", label: "Reservations", roles: ["ADMIN", "MANAGER", "HOST"] },
@@ -20,7 +21,9 @@ const navItems: { to: string; label: string; roles: Role[] }[] = [
   { to: "/floor-plan/settings", label: "Availability Planning", roles: ["ADMIN", "MANAGER"] },
   { to: "/shifts", label: "Shifts & Pacing", roles: ["ADMIN", "MANAGER"] },
   { to: "/reports", label: "Reports", roles: ["ADMIN", "MANAGER"] },
+  { to: "/settings", label: "Settings", roles: ["ADMIN", "MANAGER"] },
   { to: "/users", label: "Users", roles: ["ADMIN"] },
+  { to: "/restaurants", label: "Restaurants", roles: ["ADMIN", "MANAGER", "HOST"], platform: true },
 ];
 
 function HamburgerIcon() {
@@ -36,13 +39,14 @@ export function Layout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [changingPassword, setChangingPassword] = useState(false);
   const socketConnected = useSocketConnected();
+  const { data: restaurant } = useRestaurant();
 
   const backdropDuration = useMotionDuration(DURATION.fast);
   const panelDuration = useMotionDuration(DURATION.normal);
 
   if (!user) return null;
 
-  const visibleItems = navItems.filter((item) => item.roles.includes(user.role));
+  const visibleItems = navItems.filter((item) => item.roles.includes(user.role) && (!item.platform || user.isPlatformAdmin));
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-gray-50 dark:bg-gray-900">
@@ -55,7 +59,9 @@ export function Layout() {
           >
             <HamburgerIcon />
           </button>
-          <span className="text-lg font-semibold text-gray-900 dark:text-gray-100">Dinovo</span>
+          <span className="max-w-[50vw] truncate text-lg font-semibold text-gray-900 dark:text-gray-100 sm:max-w-xs">
+            {restaurant?.name ?? "Dinovo"}
+          </span>
         </div>
         <div className="flex flex-1 flex-wrap items-center justify-end gap-3">
           <QuickSearch />

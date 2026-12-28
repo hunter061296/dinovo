@@ -1,13 +1,19 @@
 import { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
-import { Role } from "@prisma/client";
+import { Restaurant, Role } from "@prisma/client";
 import type { AuthTokenPayload } from "../lib/jwt";
-import { resolveSession } from "../lib/session";
+import { resolveSession, type Session } from "../lib/session";
+import { restaurantDb, type RestaurantDb } from "../lib/tenant";
 
 declare global {
   namespace Express {
     interface Request {
       user?: AuthTokenPayload;
+      isPlatformAdmin?: boolean;
+      // Set together with `user`; only read these behind `authenticate`. `db` sees this restaurant's
+      // records and no others (lib/tenant.ts).
+      restaurant: Restaurant;
+      db: RestaurantDb;
     }
   }
 }
@@ -20,17 +26,20 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
     return res.status(401).json({ error: "Missing authentication token" });
   }
 
-  let user: AuthTokenPayload | null;
+  let session: Session | null;
   try {
-    user = await resolveSession(token);
+    session = await resolveSession(token);
   } catch (err) {
     // Only a bad token means "signed out". A database hiccup must surface as a 500, or the client
     // would throw away a perfectly good session.
     if (err instanceof jwt.JsonWebTokenError) return res.status(401).json({ error: "Invalid or expired token" });
     throw err;
   }
-  if (!user) return res.status(401).json({ error: "Invalid session" });
-  req.user = user;
+  if (!session) return res.status(401).json({ error: "Invalid session" });
+  req.user = session.user;
+  req.isPlatformAdmin = session.isPlatformAdmin;
+  req.restaurant = session.restaurant;
+  req.db = restaurantDb(session.restaurant.id);
   next();
 }
 
@@ -46,4 +55,10 @@ export function authorize(...roles: Role[]) {
     }
     next();
   };
+}
+
+// For the people who run Dinovo itself, not a restaurant's own admins.
+export function requirePlatformAdmin(req: Request, res: Response, next: NextFunction) {
+  if (!req.isPlatformAdmin) return res.status(403).json({ error: "Insufficient permissions" });
+  next();
 }

@@ -1,20 +1,15 @@
 // Every "what day / what time is this reservation" question is answered in the restaurant's own
-// timezone, never the server's. A server in UTC (as on Render) would otherwise file an 8pm
-// Eastern booking under midnight the next day — wrong shift, no pacing rule, and the wrong
-// day's reservation list.
-//
-// RESTAURANT_TIMEZONE is an IANA name (e.g. "America/New_York"). It falls back to the server's
-// own zone, which keeps local development (server and browser on the same machine) unchanged.
-export const RESTAURANT_TIMEZONE = resolveTimezone(process.env.RESTAURANT_TIMEZONE);
+// timezone (Restaurant.timezone), never the server's. A server in UTC (as on Render) would otherwise
+// file an 8pm Eastern booking under midnight the next day — wrong shift, no pacing rule, and the
+// wrong day's reservation list. `tz` is always an explicit argument, so no caller can forget it.
 
-function resolveTimezone(configured: string | undefined): string {
-  const tz = configured?.trim() || Intl.DateTimeFormat().resolvedOptions().timeZone;
+export function isValidTimezone(tz: string): boolean {
   try {
     new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return tz.length > 0;
   } catch {
-    throw new Error(`RESTAURANT_TIMEZONE "${tz}" is not a valid IANA timezone (e.g. "America/New_York")`);
+    return false;
   }
-  return tz;
 }
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -52,7 +47,7 @@ export interface ZonedParts {
   isoDate: string; // YYYY-MM-DD
 }
 
-export function zonedParts(date: Date, tz: string = RESTAURANT_TIMEZONE): ZonedParts {
+export function zonedParts(date: Date, tz: string): ZonedParts {
   const parts: Record<string, string> = {};
   for (const p of partsFormatter(tz).formatToParts(date)) parts[p.type] = p.value;
   const year = Number(parts.year);
@@ -88,7 +83,7 @@ function parseISODate(isoDate: string): [number, number, number] {
 // The instant at which the restaurant's wall clock reads `minutesOfDay` on `isoDate`. Minutes
 // past 1440 roll into the next day. Re-checks the offset once so a date that straddles a DST
 // change still lands on the right wall-clock time.
-export function zonedDateTime(isoDate: string, minutesOfDay: number, tz: string = RESTAURANT_TIMEZONE): Date {
+export function zonedDateTime(isoDate: string, minutesOfDay: number, tz: string): Date {
   const [y, m, d] = parseISODate(isoDate);
   const wallAsUTC = Date.UTC(y, m - 1, d, 0, minutesOfDay);
   const firstGuess = wallAsUTC - offsetMs(new Date(wallAsUTC), tz);
@@ -107,20 +102,20 @@ export function dayOfWeekForISODate(isoDate: string): number {
   return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
 }
 
-export function toZonedISODate(date: Date, tz: string = RESTAURANT_TIMEZONE): string {
+export function toZonedISODate(date: Date, tz: string): string {
   return zonedParts(date, tz).isoDate;
 }
 
 // [start, end) of a restaurant calendar day — not always 24h long, thanks to DST.
-export function zonedDayBounds(isoDate: string, tz: string = RESTAURANT_TIMEZONE): { start: Date; end: Date } {
+export function zonedDayBounds(isoDate: string, tz: string): { start: Date; end: Date } {
   return { start: zonedDateTime(isoDate, 0, tz), end: zonedDateTime(addDaysToISODate(isoDate, 1), 0, tz) };
 }
 
-export function todayISODate(tz: string = RESTAURANT_TIMEZONE): string {
+export function todayISODate(tz: string): string {
   return toZonedISODate(new Date(), tz);
 }
 
-export function formatZonedTime(date: Date, tz: string = RESTAURANT_TIMEZONE): string {
+export function formatZonedTime(date: Date, tz: string): string {
   // Newer ICU puts a narrow no-break space before AM/PM; normalize so messages read plainly.
   return new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" }).format(date).replace(/\u202f/g, " ");
 }

@@ -1,5 +1,6 @@
 import { PrismaClient, TableShape, ReservationStatus } from "@prisma/client";
 import { hashPassword, PUBLIC_DEV_PASSWORD } from "../src/lib/passwords";
+import { defaultTimezone } from "../src/lib/legacyTimezone";
 import { addDaysToISODate, dayOfWeekForISODate, todayISODate, zonedDateTime } from "../src/lib/time";
 
 // Minutes-from-midnight helpers keep the pacing/shift math in Phase 8 simple integer arithmetic.
@@ -19,27 +20,34 @@ export async function seedDatabase(prisma: PrismaClient) {
   await prisma.guest.deleteMany();
   await prisma.restaurantTable.deleteMany();
   await prisma.section.deleteMany();
+  await prisma.closure.deleteMany();
   await prisma.user.deleteMany();
+  await prisma.restaurant.deleteMany();
+
+  // ---------- Restaurant ----------
+  const tz = defaultTimezone();
+  const restaurant = await prisma.restaurant.create({ data: { name: "Dinovo Demo", timezone: tz } });
+  const restaurantId = restaurant.id;
 
   // ---------- Users ----------
   console.log("Seeding users...");
   const passwordHash = await hashPassword(PUBLIC_DEV_PASSWORD);
   const admin = await prisma.user.create({
-    data: { email: "admin@dinovo.test", passwordHash, name: "Alex Admin", role: "ADMIN" },
+    data: { restaurantId, email: "admin@dinovo.test", passwordHash, name: "Alex Admin", role: "ADMIN", isPlatformAdmin: true },
   });
   await prisma.user.create({
-    data: { email: "manager@dinovo.test", passwordHash, name: "Morgan Manager", role: "MANAGER" },
+    data: { restaurantId, email: "manager@dinovo.test", passwordHash, name: "Morgan Manager", role: "MANAGER" },
   });
   const host = await prisma.user.create({
-    data: { email: "host@dinovo.test", passwordHash, name: "Harper Host", role: "HOST" },
+    data: { restaurantId, email: "host@dinovo.test", passwordHash, name: "Harper Host", role: "HOST" },
   });
 
   // ---------- Floor plan sections ----------
   console.log("Seeding sections...");
   const [barSection, mainSection, patioSection] = await Promise.all([
-    prisma.section.create({ data: { name: "Bar", position: 0 } }),
-    prisma.section.create({ data: { name: "Main Dining", position: 1 } }),
-    prisma.section.create({ data: { name: "Patio", position: 2 } }),
+    prisma.section.create({ data: { restaurantId, name: "Bar", position: 0 } }),
+    prisma.section.create({ data: { restaurantId, name: "Main Dining", position: 1 } }),
+    prisma.section.create({ data: { restaurantId, name: "Patio", position: 2 } }),
   ]);
 
   // ---------- Floor plan (14 tables, varied sizes/shapes, laid out on a grid) ----------
@@ -64,6 +72,7 @@ export async function seedDatabase(prisma: PrismaClient) {
     tableDefs.map((t) =>
       prisma.restaurantTable.create({
         data: {
+          restaurantId,
           number: t.number,
           capacity: t.capacity,
           shape: t.shape,
@@ -79,10 +88,10 @@ export async function seedDatabase(prisma: PrismaClient) {
   console.log("Seeding table combinations...");
   const byNumber = (n: number) => tables.find((t) => t.number === n)!;
   await prisma.tableCombination.create({
-    data: { capacity: 8, tables: { connect: [{ id: byNumber(4).id }, { id: byNumber(5).id }] } },
+    data: { restaurantId, capacity: 8, tables: { connect: [{ id: byNumber(4).id }, { id: byNumber(5).id }] } },
   });
   await prisma.tableCombination.create({
-    data: { capacity: 12, tables: { connect: [{ id: byNumber(8).id }, { id: byNumber(9).id }] } },
+    data: { restaurantId, capacity: 12, tables: { connect: [{ id: byNumber(8).id }, { id: byNumber(9).id }] } },
   });
 
   // ---------- Guests (19 profiles, varied visit history/tags) ----------
@@ -118,32 +127,32 @@ export async function seedDatabase(prisma: PrismaClient) {
     // matching NO_SHOW reservations are seeded separately below.
     { firstName: "Oscar", lastName: "Ruiz", phone: "555-0120", email: "oscar.ruiz@example.com", visitCount: 3, tags: [], autoTags: ["Frequent no-show"], noShowCount: 2 },
   ];
-  const guests = await Promise.all(guestDefs.map((g) => prisma.guest.create({ data: g })));
+  const guests = await Promise.all(guestDefs.map((g) => prisma.guest.create({ data: { restaurantId, ...g } })));
 
   // ---------- Shifts ----------
   console.log("Seeding shifts...");
-  // "Today" is the restaurant's calendar day (RESTAURANT_TIMEZONE, see src/lib/time.ts), so a
+  // "Today" is the restaurant's calendar day (see src/lib/time.ts), so a
   // server running in UTC still seeds a sensible local lunch and dinner.
-  const todayISO = todayISODate();
+  const todayISO = todayISODate(tz);
   const todayDayOfWeek = dayOfWeekForISODate(todayISO);
   const lunch = await prisma.shift.create({
-    data: { name: "Lunch", dayOfWeek: todayDayOfWeek, startMinutes: mins(11), endMinutes: mins(15) },
+    data: { restaurantId, name: "Lunch", dayOfWeek: todayDayOfWeek, startMinutes: mins(11), endMinutes: mins(15) },
   });
   const dinner = await prisma.shift.create({
-    data: { name: "Dinner", dayOfWeek: todayDayOfWeek, startMinutes: mins(17), endMinutes: mins(22) },
+    data: { restaurantId, name: "Dinner", dayOfWeek: todayDayOfWeek, startMinutes: mins(17), endMinutes: mins(22) },
   });
 
   // ---------- Turn times (house defaults by party size, plus a faster lunch) ----------
   console.log("Seeding turn times...");
   await prisma.turnTime.createMany({
     data: [
-      { shiftId: null, maxPartySize: 2, minutes: 75 },
-      { shiftId: null, maxPartySize: 4, minutes: 90 },
-      { shiftId: null, maxPartySize: 6, minutes: 105 },
-      { shiftId: null, maxPartySize: 12, minutes: 120 },
-      { shiftId: lunch.id, maxPartySize: 2, minutes: 50 },
-      { shiftId: lunch.id, maxPartySize: 4, minutes: 60 },
-      { shiftId: lunch.id, maxPartySize: 12, minutes: 75 },
+      { restaurantId, shiftId: null, maxPartySize: 2, minutes: 75 },
+      { restaurantId, shiftId: null, maxPartySize: 4, minutes: 90 },
+      { restaurantId, shiftId: null, maxPartySize: 6, minutes: 105 },
+      { restaurantId, shiftId: null, maxPartySize: 12, minutes: 120 },
+      { restaurantId, shiftId: lunch.id, maxPartySize: 2, minutes: 50 },
+      { restaurantId, shiftId: lunch.id, maxPartySize: 4, minutes: 60 },
+      { restaurantId, shiftId: lunch.id, maxPartySize: 12, minutes: 75 },
     ],
   });
 
@@ -153,12 +162,13 @@ export async function seedDatabase(prisma: PrismaClient) {
   const dinnerSlots = [mins(17), mins(17, 30), mins(18), mins(18, 30), mins(19), mins(19, 30), mins(20), mins(20, 30), mins(21), mins(21, 30)];
   await Promise.all([
     ...lunchSlots.map((slot) =>
-      prisma.pacingRule.create({ data: { shiftId: lunch.id, timeSlotMinutes: slot, maxCovers: 24, maxPartySize: 8 } })
+      prisma.pacingRule.create({ data: { restaurantId, shiftId: lunch.id, timeSlotMinutes: slot, maxCovers: 24, maxPartySize: 8 } })
     ),
     ...dinnerSlots.map((slot) =>
       prisma.pacingRule.create({
         // Peak dinner slots (6:30-8:30pm) get a tighter cap to model a busy Friday night.
         data: {
+          restaurantId,
           shiftId: dinner.id,
           timeSlotMinutes: slot,
           maxCovers: slot >= mins(18, 30) && slot <= mins(20, 30) ? 32 : 40,
@@ -170,7 +180,7 @@ export async function seedDatabase(prisma: PrismaClient) {
 
   // ---------- Reservations (a day's worth across lunch + dinner) ----------
   console.log("Seeding reservations...");
-  const at = (h: number, m = 0) => zonedDateTime(todayISO, h * 60 + m);
+  const at = (h: number, m = 0) => zonedDateTime(todayISO, h * 60 + m, tz);
 
   const statusCycle: ReservationStatus[] = ["BOOKED", "SEATED", "COMPLETED", "BOOKED", "CANCELLED", "NO_SHOW", "BOOKED", "COMPLETED"];
 
@@ -238,6 +248,7 @@ export async function seedDatabase(prisma: PrismaClient) {
 
       return prisma.reservation.create({
         data: {
+          restaurantId,
           guestId: r.guest.id,
           partySize: r.party,
           dateTime: r.time,
@@ -261,10 +272,11 @@ export async function seedDatabase(prisma: PrismaClient) {
   // An old completed visit for the "Lapsing" demo guest (Grace Lee) — dated well past the
   // 60-day threshold, separate from the "today" reservations above.
   const lapsingGuest = guests.find((g) => g.email === "grace.lee@example.com")!;
-  const lapsingVisitTime = zonedDateTime(addDaysToISODate(todayISO, -75), mins(19));
+  const lapsingVisitTime = zonedDateTime(addDaysToISODate(todayISO, -75), mins(19), tz);
   const lapsingSeatedAt = new Date(lapsingVisitTime.getTime() + 5 * 60_000);
   await prisma.reservation.create({
     data: {
+      restaurantId,
       guestId: lapsingGuest.id,
       partySize: 2,
       dateTime: lapsingVisitTime,
@@ -281,9 +293,10 @@ export async function seedDatabase(prisma: PrismaClient) {
   const noShowGuest = guests.find((g) => g.email === "oscar.ruiz@example.com")!;
   await prisma.reservation.createMany({
     data: [20, 40].map((daysAgo) => ({
+      restaurantId,
       guestId: noShowGuest.id,
       partySize: 2,
-      dateTime: zonedDateTime(addDaysToISODate(todayISO, -daysAgo), mins(19)),
+      dateTime: zonedDateTime(addDaysToISODate(todayISO, -daysAgo), mins(19), tz),
       status: "NO_SHOW" as ReservationStatus,
       tableId: null,
       shiftId: dinner.id,
@@ -293,15 +306,15 @@ export async function seedDatabase(prisma: PrismaClient) {
 
   // ---------- Table block (a VIP hold on the bar's table 2 through early dinner) ----------
   await prisma.tableBlock.create({
-    data: { tableId: byNumber(2).id, startsAt: at(17), endsAt: at(19), reason: "Held for VIP", createdById: admin.id },
+    data: { restaurantId, tableId: byNumber(2).id, startsAt: at(17), endsAt: at(19), reason: "Held for VIP", createdById: admin.id },
   });
 
   // ---------- Waitlist (a couple of active walk-ins) ----------
   console.log("Seeding waitlist...");
   await prisma.waitlistEntry.createMany({
     data: [
-      { guestName: "Walk-in: Chris P.", phone: "555-0201", partySize: 2, quotedWaitMinutes: 15, status: "WAITING" },
-      { guestName: "Walk-in: Dana T.", phone: "555-0202", partySize: 4, quotedWaitMinutes: 30, status: "WAITING" },
+      { restaurantId, guestName: "Walk-in: Chris P.", phone: "555-0201", partySize: 2, quotedWaitMinutes: 15, status: "WAITING" },
+      { restaurantId, guestName: "Walk-in: Dana T.", phone: "555-0202", partySize: 4, quotedWaitMinutes: 30, status: "WAITING" },
     ],
   });
 

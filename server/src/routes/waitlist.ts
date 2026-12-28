@@ -1,9 +1,8 @@
 import { Router } from "express";
 import { z } from "zod";
 import { WaitlistStatus } from "@prisma/client";
-import { prisma } from "../lib/prisma";
 import { authenticate } from "../middleware/auth";
-import { getIO } from "../lib/socket";
+import { emitTo } from "../lib/socket";
 import { estimateWaitMinutes } from "../lib/waitEstimate";
 import { findShiftForDateTime } from "../lib/shiftMatch";
 import { loadTurnTimes, resolveTurnMinutes } from "../lib/turnTimes";
@@ -14,7 +13,7 @@ router.use(authenticate);
 
 router.get("/", async (req, res) => {
   const status = typeof req.query.status === "string" ? (req.query.status as WaitlistStatus) : "WAITING";
-  const entries = await prisma.waitlistEntry.findMany({
+  const entries = await req.db.waitlistEntry.findMany({
     where: { status },
     include: { seatedTable: true },
     orderBy: { addedAt: "asc" },
@@ -36,11 +35,11 @@ router.post("/", async (req, res) => {
 
   const now = new Date();
   const [tables, waiting, rules, shift, activeBlocks] = await Promise.all([
-    prisma.restaurantTable.findMany(),
-    prisma.waitlistEntry.findMany({ where: { status: "WAITING" }, orderBy: { addedAt: "asc" } }),
-    loadTurnTimes(),
-    findShiftForDateTime(now),
-    prisma.tableBlock.findMany({ where: { startsAt: { lte: now }, endsAt: { gt: now } } }),
+    req.db.restaurantTable.findMany(),
+    req.db.waitlistEntry.findMany({ where: { status: "WAITING" }, orderBy: { addedAt: "asc" } }),
+    loadTurnTimes(req.db),
+    findShiftForDateTime(req.db, req.restaurant.timezone, now),
+    req.db.tableBlock.findMany({ where: { startsAt: { lte: now }, endsAt: { gt: now } } }),
   ]);
   const quotedWaitMinutes = estimateWaitMinutes({
     partySize: parsed.data.partySize,
@@ -51,10 +50,10 @@ router.post("/", async (req, res) => {
     now,
   });
 
-  const entry = await prisma.waitlistEntry.create({
-    data: { ...parsed.data, quotedWaitMinutes },
+  const entry = await req.db.waitlistEntry.create({
+    data: { ...parsed.data, restaurantId: req.restaurant.id, quotedWaitMinutes },
   });
-  getIO().emit("waitlist:created", entry);
+  emitTo(req.restaurant.id, "waitlist:created", entry);
   res.status(201).json(entry);
 });
 
@@ -66,8 +65,8 @@ router.patch("/:id", async (req, res) => {
     return res.status(400).json({ error: parsed.error.issues[0].message });
   }
   try {
-    const entry = await prisma.waitlistEntry.update({ where: { id: req.params.id }, data: parsed.data });
-    getIO().emit("waitlist:updated", entry);
+    const entry = await req.db.waitlistEntry.update({ where: { id: req.params.id }, data: parsed.data });
+    emitTo(req.restaurant.id, "waitlist:updated", entry);
     res.json(entry);
   } catch {
     res.status(404).json({ error: "Waitlist entry not found" });
@@ -83,8 +82,8 @@ router.post("/:id/seat", async (req, res) => {
   }
 
   const [existing, table] = await Promise.all([
-    prisma.waitlistEntry.findUnique({ where: { id: req.params.id } }),
-    prisma.restaurantTable.findUnique({ where: { id: parsed.data.tableId } }),
+    req.db.waitlistEntry.findUnique({ where: { id: req.params.id } }),
+    req.db.restaurantTable.findUnique({ where: { id: parsed.data.tableId } }),
   ]);
   if (!existing) {
     return res.status(404).json({ error: "Waitlist entry not found" });
@@ -97,14 +96,14 @@ router.post("/:id/seat", async (req, res) => {
   }
 
   const now = new Date();
-  const block = await prisma.tableBlock.findFirst({ where: { tableId: table.id, startsAt: { lte: now }, endsAt: { gt: now } } });
+  const block = await req.db.tableBlock.findFirst({ where: { tableId: table.id, startsAt: { lte: now }, endsAt: { gt: now } } });
   if (block) {
     return res.status(409).json({ error: `Table ${table.number} is blocked right now${block.reason ? ` (${block.reason})` : ""}` });
   }
 
   // Both writes are conditional on the state just checked, inside one transaction, so two hosts
   // seating at the same moment can't both win the same table (or seat the same party twice).
-  const result = await prisma.$transaction(async (tx) => {
+  const result = await req.db.$transaction(async (tx) => {
     const claimed = await tx.restaurantTable.updateMany({
       where: { id: table.id, status: "OPEN" },
       data: { status: "SEATED", statusUpdatedAt: now },
@@ -127,8 +126,8 @@ router.post("/:id/seat", async (req, res) => {
   }
   const { entry, updatedTable } = result;
 
-  getIO().emit("waitlist:updated", entry);
-  getIO().emit("table:updated", updatedTable);
+  emitTo(req.restaurant.id, "waitlist:updated", entry);
+  emitTo(req.restaurant.id, "table:updated", updatedTable);
   res.json(entry);
 });
 

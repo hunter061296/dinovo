@@ -2,7 +2,7 @@ import { Navigate, Outlet } from "react-router-dom";
 import { useAuth } from "../lib/AuthContext";
 import type { Role } from "../lib/types";
 
-export function ProtectedRoute({ roles }: { roles?: Role[] }) {
+export function ProtectedRoute({ roles, platform }: { roles?: Role[]; platform?: boolean }) {
   const { user, loading } = useAuth();
 
   if (loading) {
@@ -15,7 +15,7 @@ export function ProtectedRoute({ roles }: { roles?: Role[] }) {
   if (!user) {
     return <Navigate to="/login" replace />;
   }
-  if (roles && !roles.includes(user.role)) {
+  if ((roles && !roles.includes(user.role)) || (platform && !user.isPlatformAdmin)) {
     return (
       <div className="flex h-screen flex-col items-center justify-center gap-2 bg-gray-50 text-gray-600 dark:bg-gray-900 dark:text-gray-300">
         <p className="text-lg font-medium">Not authorized</p>

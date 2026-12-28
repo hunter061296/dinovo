@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { prisma } from "../src/lib/prisma";
-import { DAY, as, at, makeDinnerShift, makeGuest, makeTable } from "./helpers";
+import { RESTAURANT_ID, DAY, as, at, makeDinnerShift, makeGuest, makeTable } from "./helpers";
 
 async function book(client: Awaited<ReturnType<typeof as>>, body: Record<string, unknown>) {
   const guest = await makeGuest();
@@ -27,7 +27,7 @@ describe("table conflicts use turn times", () => {
     const host = await as("HOST");
     await makeDinnerShift();
     const table = await makeTable(2);
-    await prisma.turnTime.create({ data: { shiftId: null, maxPartySize: 2, minutes: 75 } });
+    await prisma.turnTime.create({ data: { restaurantId: RESTAURANT_ID, shiftId: null, maxPartySize: 2, minutes: 75 } });
 
     expect((await book(host, { dateTime: at(19).toISOString(), tableId: table.id })).status).toBe(201);
     // 7:00 + 75 min = 8:15, so 8:00 overlaps...
@@ -52,7 +52,7 @@ describe("table conflicts use turn times", () => {
     const first = await book(host, { dateTime: at(19).toISOString(), tableId: table.id });
     // An overlapping booking from before conflict checks existed.
     const guest = await makeGuest();
-    await prisma.reservation.create({ data: { guestId: guest.id, partySize: 2, dateTime: at(19, 30), tableId: table.id } });
+    await prisma.reservation.create({ data: { restaurantId: RESTAURANT_ID, guestId: guest.id, partySize: 2, dateTime: at(19, 30), tableId: table.id } });
 
     const res = await host.patch(`/api/reservations/${first.body.id}`, {
       tableId: table.id,

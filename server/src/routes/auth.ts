@@ -16,14 +16,17 @@ const loginSchema = z.object({
   password: z.string().min(1),
 });
 
-// A single host-stand location doesn't need many login attempts in a window; this just slows
-// down credential-stuffing/brute-force against /login without affecting the rest of the API.
+// Slows down password guessing. Counted per account rather than per address: behind the host's proxy
+// every restaurant can appear to share one address, so an address limit would let one restaurant's
+// typos lock out another. Only failed attempts count.
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 10,
   standardHeaders: true,
   legacyHeaders: false,
-  message: { error: "Too many login attempts. Please try again in a few minutes." },
+  skipSuccessfulRequests: true,
+  keyGenerator: (req) => (typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "no-email"),
+  message: { error: "Too many login attempts for this account. Please try again in a few minutes." },
 });
 
 router.post("/login", loginLimiter, async (req, res) => {
@@ -47,13 +50,13 @@ router.post("/login", loginLimiter, async (req, res) => {
   const token = signToken(sessionPayload(user));
   res.json({
     token,
-    user: { id: user.id, email: user.email, name: user.name, role: user.role },
+    user: { id: user.id, email: user.email, name: user.name, role: user.role, isPlatformAdmin: user.isPlatformAdmin },
   });
 });
 
 router.get("/me", authenticate, async (req, res) => {
   const { sub, email, name, role } = req.user!;
-  res.json({ id: sub, email, name, role });
+  res.json({ id: sub, email, name, role, isPlatformAdmin: req.isPlatformAdmin });
 });
 
 const changePasswordSchema = z.object({ currentPassword: z.string().min(1), newPassword: passwordSchema });

@@ -1,9 +1,8 @@
-import { Router } from "express";
+import { Router, type Request } from "express";
 import { z } from "zod";
 import { TableShape, TableStatus } from "@prisma/client";
-import { prisma } from "../lib/prisma";
 import { authenticate, authorize } from "../middleware/auth";
-import { getIO } from "../lib/socket";
+import { emitTo } from "../lib/socket";
 import { todayISODate, zonedDayBounds } from "../lib/time";
 import { occupiedTableIds } from "../lib/tableAvailability";
 
@@ -12,16 +11,16 @@ const router = Router();
 router.use(authenticate);
 
 // Every role needs to see the floor plan (it doubles as the live status board — Phase 5).
-router.get("/", async (_req, res) => {
-  const tables = await prisma.restaurantTable.findMany({ orderBy: { number: "asc" } });
+router.get("/", async (req, res) => {
+  const tables = await req.db.restaurantTable.findMany({ orderBy: { number: "asc" } });
   res.json(tables);
 });
 
 // Powers the "Currently Seated" panel. A seated table's occupant might be a reservation, a
 // waitlist walk-in, or (if a host just clicked "Seated" directly) neither — best-effort name
 // lookup, falling back to null rather than guessing.
-router.get("/seated-summary", async (_req, res) => {
-  const tables = await prisma.restaurantTable.findMany({
+router.get("/seated-summary", async (req, res) => {
+  const tables = await req.db.restaurantTable.findMany({
     where: { status: "SEATED" },
     orderBy: { statusUpdatedAt: "asc" },
   });
@@ -30,10 +29,10 @@ router.get("/seated-summary", async (_req, res) => {
   }
 
   const tableIds = tables.map((t) => t.id);
-  const { start: todayStart, end: todayEnd } = zonedDayBounds(todayISODate());
+  const { start: todayStart, end: todayEnd } = zonedDayBounds(todayISODate(req.restaurant.timezone), req.restaurant.timezone);
 
   const [reservations, waitlistEntries] = await Promise.all([
-    prisma.reservation.findMany({
+    req.db.reservation.findMany({
       where: {
         status: "SEATED",
         dateTime: { gte: todayStart, lt: todayEnd },
@@ -41,7 +40,7 @@ router.get("/seated-summary", async (_req, res) => {
       },
       include: { guest: true, combination: { include: { tables: true } } },
     }),
-    prisma.waitlistEntry.findMany({
+    req.db.waitlistEntry.findMany({
       where: { seatedTableId: { in: tableIds }, status: "SEATED" },
     }),
   ]);
@@ -62,6 +61,11 @@ router.get("/seated-summary", async (_req, res) => {
   res.json(summary);
 });
 
+// A section id is stored as given, so it has to be one of this restaurant's (lib/tenant.ts).
+async function sectionExists(req: Pick<Request, "db">, id: string): Promise<boolean> {
+  return (await req.db.section.count({ where: { id } })) > 0;
+}
+
 const createTableSchema = z.object({
   number: z.number().int().positive(),
   capacity: z.number().int().positive(),
@@ -77,13 +81,17 @@ router.post("/", authorize("ADMIN", "MANAGER"), async (req, res) => {
     return res.status(400).json({ error: parsed.error.issues[0].message });
   }
 
-  const existing = await prisma.restaurantTable.findUnique({ where: { number: parsed.data.number } });
+  const existing = await req.db.restaurantTable.findFirst({ where: { number: parsed.data.number } });
   if (existing) {
     return res.status(409).json({ error: `Table ${parsed.data.number} already exists` });
   }
 
-  const table = await prisma.restaurantTable.create({ data: parsed.data });
-  getIO().emit("table:created", table);
+  if (parsed.data.sectionId && !(await sectionExists(req, parsed.data.sectionId))) {
+    return res.status(400).json({ error: "Section not found" });
+  }
+
+  const table = await req.db.restaurantTable.create({ data: { ...parsed.data, restaurantId: req.restaurant.id } });
+  emitTo(req.restaurant.id, "table:created", table);
   res.status(201).json(table);
 });
 
@@ -103,15 +111,19 @@ router.patch("/:id", authorize("ADMIN", "MANAGER"), async (req, res) => {
   }
 
   if (parsed.data.number !== undefined) {
-    const existing = await prisma.restaurantTable.findUnique({ where: { number: parsed.data.number } });
+    const existing = await req.db.restaurantTable.findFirst({ where: { number: parsed.data.number } });
     if (existing && existing.id !== req.params.id) {
       return res.status(409).json({ error: `Table ${parsed.data.number} already exists` });
     }
   }
 
+  if (parsed.data.sectionId && !(await sectionExists(req, parsed.data.sectionId))) {
+    return res.status(400).json({ error: "Section not found" });
+  }
+
   try {
-    const table = await prisma.restaurantTable.update({ where: { id: req.params.id }, data: parsed.data });
-    getIO().emit("table:updated", table);
+    const table = await req.db.restaurantTable.update({ where: { id: req.params.id }, data: parsed.data });
+    emitTo(req.restaurant.id, "table:updated", table);
     res.json(table);
   } catch {
     res.status(404).json({ error: "Table not found" });
@@ -128,11 +140,11 @@ router.patch("/:id/status", async (req, res) => {
     return res.status(400).json({ error: parsed.error.issues[0].message });
   }
   try {
-    const table = await prisma.restaurantTable.update({
+    const table = await req.db.restaurantTable.update({
       where: { id: req.params.id },
       data: { status: parsed.data.status, statusUpdatedAt: new Date() },
     });
-    getIO().emit("table:updated", table);
+    emitTo(req.restaurant.id, "table:updated", table);
     res.json(table);
   } catch {
     res.status(404).json({ error: "Table not found" });
@@ -141,7 +153,7 @@ router.patch("/:id/status", async (req, res) => {
 
 // Stub — see NOTES.md. No real SMS/email provider is wired up for this MVP.
 router.post("/:id/notify", async (req, res) => {
-  const table = await prisma.restaurantTable.findUnique({ where: { id: req.params.id } });
+  const table = await req.db.restaurantTable.findUnique({ where: { id: req.params.id } });
   if (!table) {
     return res.status(404).json({ error: "Table not found" });
   }
@@ -150,8 +162,8 @@ router.post("/:id/notify", async (req, res) => {
 
 router.delete("/:id", authorize("ADMIN", "MANAGER"), async (req, res) => {
   try {
-    await prisma.restaurantTable.delete({ where: { id: req.params.id } });
-    getIO().emit("table:deleted", { id: req.params.id });
+    await req.db.restaurantTable.delete({ where: { id: req.params.id } });
+    emitTo(req.restaurant.id, "table:deleted", { id: req.params.id });
     res.status(204).send();
   } catch {
     res.status(404).json({ error: "Table not found" });

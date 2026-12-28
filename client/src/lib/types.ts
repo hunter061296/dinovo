@@ -5,4 +5,6 @@ export interface AuthUser {
   email: string;
   name: string;
   role: Role;
+  // Runs Dinovo itself: can add restaurants, but not see into them.
+  isPlatformAdmin?: boolean;
 }

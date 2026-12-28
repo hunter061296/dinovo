@@ -1,6 +1,5 @@
 import { Router } from "express";
 import { z } from "zod";
-import { prisma } from "../lib/prisma";
 import { authenticate, authorize } from "../middleware/auth";
 
 const router = Router();
@@ -9,8 +8,8 @@ router.use(authenticate);
 
 // Read for every role — the Reservation Book uses shift hours + pacing rules to size its
 // day-view timeline and show cap warnings. Only Manager/Admin can change the config below.
-router.get("/", async (_req, res) => {
-  const shifts = await prisma.shift.findMany({
+router.get("/", async (req, res) => {
+  const shifts = await req.db.shift.findMany({
     include: { pacingRules: { orderBy: { timeSlotMinutes: "asc" } } },
     orderBy: { startMinutes: "asc" },
   });
@@ -32,7 +31,7 @@ router.post("/", authorize("ADMIN", "MANAGER"), async (req, res) => {
   if (parsed.data.endMinutes <= parsed.data.startMinutes) {
     return res.status(400).json({ error: "End time must be after start time" });
   }
-  const shift = await prisma.shift.create({ data: parsed.data, include: { pacingRules: true } });
+  const shift = await req.db.shift.create({ data: { ...parsed.data, restaurantId: req.restaurant.id }, include: { pacingRules: true } });
   res.status(201).json(shift);
 });
 
@@ -44,7 +43,7 @@ router.patch("/:id", authorize("ADMIN", "MANAGER"), async (req, res) => {
     return res.status(400).json({ error: parsed.error.issues[0].message });
   }
   try {
-    const shift = await prisma.shift.update({
+    const shift = await req.db.shift.update({
       where: { id: req.params.id },
       data: parsed.data,
       include: { pacingRules: { orderBy: { timeSlotMinutes: "asc" } } },
@@ -57,7 +56,7 @@ router.patch("/:id", authorize("ADMIN", "MANAGER"), async (req, res) => {
 
 router.delete("/:id", authorize("ADMIN", "MANAGER"), async (req, res) => {
   try {
-    await prisma.shift.delete({ where: { id: req.params.id } });
+    await req.db.shift.delete({ where: { id: req.params.id } });
     res.status(204).send();
   } catch {
     res.status(404).json({ error: "Shift not found" });
@@ -81,14 +80,14 @@ router.put("/:id/pacing-rules/:timeSlotMinutes", authorize("ADMIN", "MANAGER"), 
     return res.status(400).json({ error: "Invalid time slot" });
   }
 
-  const shift = await prisma.shift.findUnique({ where: { id: req.params.id } });
+  const shift = await req.db.shift.findUnique({ where: { id: req.params.id } });
   if (!shift) {
     return res.status(404).json({ error: "Shift not found" });
   }
 
-  const rule = await prisma.pacingRule.upsert({
+  const rule = await req.db.pacingRule.upsert({
     where: { shiftId_timeSlotMinutes: { shiftId: shift.id, timeSlotMinutes } },
-    create: { shiftId: shift.id, timeSlotMinutes, ...parsed.data },
+    create: { restaurantId: req.restaurant.id, shiftId: shift.id, timeSlotMinutes, ...parsed.data },
     update: parsed.data,
   });
   res.json(rule);
@@ -97,7 +96,7 @@ router.put("/:id/pacing-rules/:timeSlotMinutes", authorize("ADMIN", "MANAGER"), 
 router.delete("/:id/pacing-rules/:timeSlotMinutes", authorize("ADMIN", "MANAGER"), async (req, res) => {
   const timeSlotMinutes = Number(req.params.timeSlotMinutes);
   try {
-    await prisma.pacingRule.delete({
+    await req.db.pacingRule.delete({
       where: { shiftId_timeSlotMinutes: { shiftId: req.params.id, timeSlotMinutes } },
     });
     res.status(204).send();
