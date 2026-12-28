@@ -1,7 +1,7 @@
 # Dinovo — Restaurant Host Stand
 
-An internal host-stand and reservation management tool for a single restaurant
-location: floor plan, live table status, the reservation book (list and a
+A host-stand and reservation management tool for restaurants, each with its own
+private data: floor plan, live table status, the reservation book (list and a
 tables-by-time grid), a walk-in waitlist, a guestbook, shift/pacing and
 turn-time configuration, table combinations and blocks, and a reporting dashboard.
 There is no guest-facing booking site, no payments, and no ordering — see
@@ -37,7 +37,7 @@ sudo -u postgres psql -c "CREATE DATABASE dinovo OWNER dinovo;"
 ```bash
 cd server
 npm install
-cp .env.example .env        # edit DATABASE_URL/JWT_SECRET/RESTAURANT_TIMEZONE if yours differ
+cp .env.example .env        # edit DATABASE_URL/JWT_SECRET if yours differ
 npx prisma migrate dev      # creates tables
 npm run seed                # floor plan, guests, shifts, a day of reservations
 npm run dev                 # http://localhost:4000
@@ -64,15 +64,25 @@ password `password123`, for local development only; a deploy replaces it, see
 | `manager@dinovo.test`  | Manager |
 | `host@dinovo.test`     | Host    |
 
+### Restaurants
+
+One deployment serves many restaurants. Every record belongs to one of them, and staff only ever see
+their own restaurant's. The account that set the deployment up (`admin@dinovo.test` in the seed) also
+gets a **Restaurants** page in the menu for adding new ones, each with its first admin. A new
+restaurant starts empty: its admin adds tables, shifts and staff. That page never shows a
+restaurant's guests or bookings.
+
+Routes must query through `req.db`, which limits every query to the signed-in user's restaurant, and
+broadcast through `emitTo`. An id that arrives in a request and gets stored has to be looked up
+through `req.db` first. See `server/src/lib/tenant.ts` and `server/test/isolation.test.ts`.
+
 ### Timezone
 
-Every "which day / which shift is this reservation on" calculation on the
-server uses `RESTAURANT_TIMEZONE` (an IANA name such as `America/New_York`;
-see `server/src/lib/time.ts`). It defaults to the server's own zone, which is
-fine locally but wrong on a host that runs in UTC, like Render — set it to the
-restaurant's zone there (`render.yaml` does). The client shows times in the
-device's own zone, so host-stand devices should be set to the restaurant's
-zone; the app shows a red banner on any device where they disagree.
+Every "which day / which shift is this reservation on" calculation on the server uses the
+restaurant's own timezone, set on its **Settings** page. `RESTAURANT_TIMEZONE` only sets the zone of
+the sample restaurant, and of the restaurant created when an older single-restaurant database is
+upgraded. The client shows times in the device's own zone, so host-stand devices should be set to the
+restaurant's zone; the app shows a red banner on any device where they disagree.
 
 ### Tests
 
@@ -124,8 +134,8 @@ client/
 
 ## Roles
 
-- **Admin** — everything, plus user management (create/deactivate Manager and Host accounts)
-- **Manager** — everything except user management: floor plan, table combinations, shifts/pacing/turn times, reports
+- **Admin** — everything in their restaurant, plus user management (create/deactivate Manager and Host accounts)
+- **Manager** — everything except user management: floor plan, table combinations, shifts/pacing/turn times, restaurant settings and closed days, merging and deleting guests, reports
 - **Host** — reservation book (including the grid and table blocks), table status, waitlist, guestbook — no floor plan editing, combinations, or shift/pacing/turn-time config
 
 ## Tablet use

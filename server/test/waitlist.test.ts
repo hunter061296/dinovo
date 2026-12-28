@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { prisma } from "../src/lib/prisma";
-import { as, makeTable } from "./helpers";
+import { RESTAURANT_ID, as, makeTable } from "./helpers";
 
 describe("waitlist", () => {
   it("can't seat the same party twice", async () => {
@@ -29,7 +29,7 @@ describe("waitlist", () => {
     const host = await as("HOST");
     const table = await makeTable(2);
     const now = Date.now();
-    await prisma.tableBlock.create({ data: { tableId: table.id, startsAt: new Date(now - 60_000), endsAt: new Date(now + 3_600_000), reason: "Wobbly" } });
+    await prisma.tableBlock.create({ data: { restaurantId: RESTAURANT_ID, tableId: table.id, startsAt: new Date(now - 60_000), endsAt: new Date(now + 3_600_000), reason: "Wobbly" } });
     const entry = await host.post("/api/waitlist", { guestName: "Walk-in", partySize: 2 });
     const res = await host.post(`/api/waitlist/${entry.body.id}/seat`, { tableId: table.id });
     expect(res.status).toBe(409);
@@ -38,7 +38,7 @@ describe("waitlist", () => {
 
   it("quotes from configured turn times", async () => {
     const host = await as("HOST");
-    await prisma.turnTime.create({ data: { shiftId: null, maxPartySize: 4, minutes: 40 } });
+    await prisma.turnTime.create({ data: { restaurantId: RESTAURANT_ID, shiftId: null, maxPartySize: 4, minutes: 40 } });
     const table = await makeTable(2);
     // Occupied as of right now, so the quote is the full turn plus reset time.
     await prisma.restaurantTable.update({ where: { id: table.id }, data: { status: "SEATED", statusUpdatedAt: new Date() } });

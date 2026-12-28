@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { prisma } from "../lib/prisma";
+import type { RestaurantDb } from "../lib/tenant";
 import { authenticate, authorize } from "../middleware/auth";
 
 const router = Router();
@@ -10,8 +10,8 @@ router.use(authenticate);
 const include = { tables: { orderBy: { number: "asc" as const } } };
 
 // Read for every role — hosts pick combinations when assigning a large party.
-router.get("/", async (_req, res) => {
-  const combinations = await prisma.tableCombination.findMany({ include });
+router.get("/", async (req, res) => {
+  const combinations = await req.db.tableCombination.findMany({ include });
   combinations.sort((a, b) => a.tables[0]?.number - b.tables[0]?.number || a.tables.length - b.tables.length);
   res.json(combinations);
 });
@@ -22,13 +22,13 @@ const combinationSchema = z.object({
   capacity: z.number().int().positive().optional(),
 });
 
-async function validateTables(tableIds: string[], excludeId?: string) {
+async function validateTables(db: RestaurantDb, tableIds: string[], excludeId?: string) {
   const unique = [...new Set(tableIds)];
   if (unique.length !== tableIds.length) return { error: "A table can only appear once in a combination" } as const;
-  const tables = await prisma.restaurantTable.findMany({ where: { id: { in: unique } } });
+  const tables = await db.restaurantTable.findMany({ where: { id: { in: unique } } });
   if (tables.length !== unique.length) return { error: "One or more tables don't exist" } as const;
 
-  const sameSet = await prisma.tableCombination.findMany({ include: { tables: { select: { id: true } } } });
+  const sameSet = await db.tableCombination.findMany({ include: { tables: { select: { id: true } } } });
   const key = [...unique].sort().join(",");
   const dupe = sameSet.find((c) => c.id !== excludeId && c.tables.map((t) => t.id).sort().join(",") === key);
   if (dupe) return { error: "That combination already exists" } as const;
@@ -40,11 +40,12 @@ router.post("/", authorize("ADMIN", "MANAGER"), async (req, res) => {
   if (!parsed.success) {
     return res.status(400).json({ error: parsed.error.issues[0].message });
   }
-  const check = await validateTables(parsed.data.tableIds);
+  const check = await validateTables(req.db, parsed.data.tableIds);
   if ("error" in check) return res.status(400).json({ error: check.error });
 
-  const combination = await prisma.tableCombination.create({
+  const combination = await req.db.tableCombination.create({
     data: {
+      restaurantId: req.restaurant.id,
       capacity: parsed.data.capacity ?? check.tables.reduce((sum, t) => sum + t.capacity, 0),
       tables: { connect: parsed.data.tableIds.map((id) => ({ id })) },
     },
@@ -58,14 +59,14 @@ router.patch("/:id", authorize("ADMIN", "MANAGER"), async (req, res) => {
   if (!parsed.success) {
     return res.status(400).json({ error: parsed.error.issues[0].message });
   }
-  const existing = await prisma.tableCombination.findUnique({ where: { id: req.params.id } });
+  const existing = await req.db.tableCombination.findUnique({ where: { id: req.params.id } });
   if (!existing) return res.status(404).json({ error: "Combination not found" });
 
   if (parsed.data.tableIds) {
-    const check = await validateTables(parsed.data.tableIds, existing.id);
+    const check = await validateTables(req.db, parsed.data.tableIds, existing.id);
     if ("error" in check) return res.status(400).json({ error: check.error });
   }
-  const combination = await prisma.tableCombination.update({
+  const combination = await req.db.tableCombination.update({
     where: { id: existing.id },
     data: {
       capacity: parsed.data.capacity,
@@ -79,7 +80,7 @@ router.patch("/:id", authorize("ADMIN", "MANAGER"), async (req, res) => {
 // Reservations booked on a deleted combination keep their primary table (schema onDelete:
 // SetNull on combinationId), so nothing on the book disappears.
 router.delete("/:id", authorize("ADMIN", "MANAGER"), async (req, res) => {
-  await prisma.tableCombination.delete({ where: { id: req.params.id } });
+  await req.db.tableCombination.delete({ where: { id: req.params.id } });
   res.status(204).send();
 });
 

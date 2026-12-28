@@ -21,24 +21,24 @@ const DINNER_SLOTS = [mins(17), mins(17, 30), mins(18), mins(18, 30), mins(19), 
 const PARTY_SIZES = [2, 2, 4, 4, 6, 2, 8, 3];
 const DAYS_AHEAD = 7; // today + the next 6 days
 
-async function ensureShiftsForDay(dayOfWeek: number) {
-  const existing = await prisma.shift.findMany({ where: { dayOfWeek } });
+async function ensureShiftsForDay(restaurantId: string, dayOfWeek: number) {
+  const existing = await prisma.shift.findMany({ where: { restaurantId, dayOfWeek } });
 
   let lunch = existing.find((s) => s.name === "Lunch");
   if (!lunch) {
-    lunch = await prisma.shift.create({ data: { name: "Lunch", dayOfWeek, startMinutes: mins(11), endMinutes: mins(15) } });
+    lunch = await prisma.shift.create({ data: { restaurantId, name: "Lunch", dayOfWeek, startMinutes: mins(11), endMinutes: mins(15) } });
     await Promise.all(
-      LUNCH_SLOTS.map((slot) => prisma.pacingRule.create({ data: { shiftId: lunch!.id, timeSlotMinutes: slot, maxCovers: 24, maxPartySize: 8 } }))
+      LUNCH_SLOTS.map((slot) => prisma.pacingRule.create({ data: { restaurantId, shiftId: lunch!.id, timeSlotMinutes: slot, maxCovers: 24, maxPartySize: 8 } }))
     );
   }
 
   let dinner = existing.find((s) => s.name === "Dinner");
   if (!dinner) {
-    dinner = await prisma.shift.create({ data: { name: "Dinner", dayOfWeek, startMinutes: mins(17), endMinutes: mins(22) } });
+    dinner = await prisma.shift.create({ data: { restaurantId, name: "Dinner", dayOfWeek, startMinutes: mins(17), endMinutes: mins(22) } });
     await Promise.all(
       DINNER_SLOTS.map((slot) =>
         prisma.pacingRule.create({
-          data: { shiftId: dinner!.id, timeSlotMinutes: slot, maxCovers: slot >= mins(18, 30) && slot <= mins(20, 30) ? 32 : 40, maxPartySize: 10 },
+          data: { restaurantId, shiftId: dinner!.id, timeSlotMinutes: slot, maxCovers: slot >= mins(18, 30) && slot <= mins(20, 30) ? 32 : 40, maxPartySize: 10 },
         })
       )
     );
@@ -48,18 +48,25 @@ async function ensureShiftsForDay(dayOfWeek: number) {
 }
 
 async function main() {
-  const guests = await prisma.guest.findMany();
-  const tables = await prisma.restaurantTable.findMany();
-  const admin = await prisma.user.findFirst({ where: { role: "ADMIN" } });
-  const host = await prisma.user.findFirst({ where: { role: "HOST" } });
+  // The first restaurant is the one the main seed creates.
+  const restaurant = await prisma.restaurant.findFirst({ orderBy: { createdAt: "asc" } });
+  if (!restaurant) {
+    console.error("No restaurant found — run `npm run seed` first.");
+    process.exit(1);
+  }
+  const restaurantId = restaurant.id;
+  const guests = await prisma.guest.findMany({ where: { restaurantId, deletedAt: null } });
+  const tables = await prisma.restaurantTable.findMany({ where: { restaurantId } });
+  const admin = await prisma.user.findFirst({ where: { restaurantId, role: "ADMIN" } });
+  const host = await prisma.user.findFirst({ where: { restaurantId, role: "HOST" } });
 
   if (guests.length === 0 || tables.length === 0) {
     console.error("No guests/tables found — run `npm run seed` first.");
     process.exit(1);
   }
 
-  // Restaurant calendar days (RESTAURANT_TIMEZONE), not the server's — see src/lib/time.ts.
-  const today = todayISODate();
+  // Restaurant calendar days (Restaurant.timezone), not the server's — see src/lib/time.ts.
+  const today = todayISODate(restaurant.timezone);
 
   let guestIdx = 0;
   let tableIdx = 0;
@@ -68,11 +75,11 @@ async function main() {
 
   for (let dayOffset = 0; dayOffset < DAYS_AHEAD; dayOffset++) {
     const day = addDaysToISODate(today, dayOffset);
-    const { lunch, dinner } = await ensureShiftsForDay(dayOfWeekForISODate(day));
+    const { lunch, dinner } = await ensureShiftsForDay(restaurantId, dayOfWeekForISODate(day));
     const isToday = dayOffset === 0;
 
     for (const minutesOfDay of [...LUNCH_TIMES, ...DINNER_TIMES]) {
-      const dateTime = zonedDateTime(day, minutesOfDay);
+      const dateTime = zonedDateTime(day, minutesOfDay, restaurant.timezone);
 
       // Skip already-passed slots today — every date in this range is today or later, so there's
       // no "past" day to backfill with a completed/cancelled/no-show mix, only this.
@@ -96,6 +103,7 @@ async function main() {
       creates.push(
         prisma.reservation.create({
           data: {
+            restaurantId,
             guestId: guest.id,
             partySize,
             dateTime,

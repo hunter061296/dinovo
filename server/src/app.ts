@@ -14,8 +14,8 @@ import sectionRoutes from "./routes/sections";
 import turnTimeRoutes from "./routes/turnTimes";
 import combinationRoutes from "./routes/combinations";
 import blockRoutes from "./routes/blocks";
-import { authenticate } from "./middleware/auth";
-import { RESTAURANT_TIMEZONE } from "./lib/time";
+import restaurantRoutes from "./routes/restaurant";
+import platformRoutes from "./routes/platform";
 
 export function createApp() {
   const app = express();
@@ -45,9 +45,8 @@ export function createApp() {
   app.use("/api/turn-times", turnTimeRoutes);
   app.use("/api/table-combinations", combinationRoutes);
   app.use("/api/table-blocks", blockRoutes);
-  // Lets the client notice when the device's clock is in a different zone than the restaurant
-  // (every day/time the server computes is in the restaurant's zone — see lib/time.ts).
-  app.get("/api/config", authenticate, (_req, res) => res.json({ timeZone: RESTAURANT_TIMEZONE }));
+  app.use("/api/restaurant", restaurantRoutes);
+  app.use("/api/platform", platformRoutes);
 
   app.use("/api", (_req, res) => res.status(404).json({ error: "Not found" }));
   app.use(errorHandler);

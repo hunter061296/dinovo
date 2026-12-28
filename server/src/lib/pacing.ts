@@ -1,5 +1,5 @@
 import { ReservationStatus } from "@prisma/client";
-import { prisma } from "./prisma";
+import type { ScopedDb } from "./tenant";
 import { toZonedISODate, zonedDayBounds, zonedParts } from "./time";
 
 // A cancelled or no-show reservation never occupied a seat, so it shouldn't count against the cap.
@@ -8,8 +8,8 @@ const COUNTED_STATUSES: ReservationStatus[] = ["BOOKED", "SEATED", "COMPLETED"];
 const SLOT_MINUTES = 30;
 
 // Mirrors client/src/lib/pacing.ts's slotMinutesFor, in the restaurant's timezone.
-export function slotMinutesFor(dateTime: Date, slotSize = SLOT_MINUTES): number {
-  const minutes = zonedParts(dateTime).minutesOfDay;
+export function slotMinutesFor(dateTime: Date, tz: string, slotSize = SLOT_MINUTES): number {
+  const minutes = zonedParts(dateTime, tz).minutesOfDay;
   return minutes - (minutes % slotSize);
 }
 
@@ -22,7 +22,7 @@ export interface CapCheckResult {
 // shift already resolved for this dateTime (see lib/shiftMatch.ts) rather than re-deriving it
 // from raw minute ranges, so this stays consistent with how pacing/reporting elsewhere resolves
 // a reservation's shift.
-export async function checkPacingCap(params: {
+export async function checkPacingCap(db: ScopedDb, tz: string, params: {
   dateTime: Date;
   partySize: number;
   shiftId: string | null | undefined;
@@ -35,16 +35,16 @@ export async function checkPacingCap(params: {
   const { dateTime, partySize, shiftId, excludeId, excludeFromPacing } = params;
   if (!shiftId) return { overCap: false, capDetail: null };
 
-  const slot = slotMinutesFor(dateTime);
-  const rule = await prisma.pacingRule.findFirst({ where: { shiftId, timeSlotMinutes: slot } });
+  const slot = slotMinutesFor(dateTime, tz);
+  const rule = await db.pacingRule.findFirst({ where: { shiftId, timeSlotMinutes: slot } });
   if (!rule) return { overCap: false, capDetail: null };
 
   const messages: string[] = [];
 
   if (!excludeFromPacing) {
-    const { start: dayStart, end: dayEnd } = zonedDayBounds(toZonedISODate(dateTime));
+    const { start: dayStart, end: dayEnd } = zonedDayBounds(toZonedISODate(dateTime, tz), tz);
 
-    const sameDayReservations = await prisma.reservation.findMany({
+    const sameDayReservations = await db.reservation.findMany({
       where: {
         dateTime: { gte: dayStart, lt: dayEnd },
         status: { in: COUNTED_STATUSES },
@@ -55,7 +55,7 @@ export async function checkPacingCap(params: {
     });
 
     const existingCovers = sameDayReservations
-      .filter((r) => slotMinutesFor(r.dateTime) === slot)
+      .filter((r) => slotMinutesFor(r.dateTime, tz) === slot)
       .reduce((sum, r) => sum + r.partySize, 0);
 
     const projected = existingCovers + partySize;

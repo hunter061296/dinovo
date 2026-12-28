@@ -50,14 +50,13 @@ real is the same fix as above; both endpoints would call the same
   happens here. If this ever meets a POS/ordering system, this app would be a
   consumer of "check closed" events, not a payments participant.
 
-- **Multi-location.** The schema has no `Restaurant` model — everything
-  (tables, guests, shifts, reservations, waitlist) is implicitly scoped to one
-  location. To support multiple locations: add a `Restaurant` model, add
-  `restaurantId` to every other model, replace today's global-uniqueness
-  constraints (e.g. table `number` is globally unique — it'd need to become
-  unique per restaurant), and scope every query in every route by the
-  logged-in user's restaurant (or a restaurant switcher for multi-location
-  Admins).
+- **Groups with several locations.** Restaurants are fully separate, and each account belongs to
+  exactly one, so an owner of two needs two logins. Joining them up would mean a membership table
+  between users and restaurants, plus a switcher.
+
+- **Self-service sign-up.** New restaurants are added by the Dinovo owner on the Restaurants page.
+  Public sign-up needs email verification and billing first. There's no way to suspend or remove a
+  restaurant yet.
 
 ## Corners cut for MVP speed, phase by phase
 
@@ -96,9 +95,10 @@ real is the same fix as above; both endpoints would call the same
   ordered looks more recently seated than it is; and an open table with a
   reservation arriving soon still counts as free. Turn times are configured,
   not learned — Phase 9's measured average turn time could seed them.
-- **Guestbook (Phase 7)**: no merge/dedup tooling if the same person ends up
-  with two profiles (e.g. booked once by phone, once by email with a typo).
-  No guest deletion. The "browse all" list is capped at 100 with no
+- **Guestbook (Phase 7)**: duplicate profiles are merged by hand; nothing suggests likely matches.
+  Deleting a guest erases their details and their reservations' notes and tags, and keeps the visits
+  as "Deleted guest" for the reports. Waitlist entries aren't linked to guests, so a name or phone
+  typed there is not erased with them. The "browse all" list is capped at 100 with no
   pagination. Auto-tags (`Guest.autoTags`, recomputed in `server/src/lib/
   guestTags.ts` after a reservation's status changes to COMPLETED/NO_SHOW)
   use fixed thresholds, easy to tune in one place: **5** completed visits for
@@ -143,8 +143,14 @@ real is the same fix as above; both endpoints would call the same
   but not moved to a new time. Walk-ins seated from the waitlist aren't
   reservations, so they don't appear on the grid. Times on the grid (like
   everywhere in the client) are in the device's timezone — see Timezones.
+- **Booking limits**: a day that has passed is always refused. A time outside every shift, on a closed
+  day, or beyond the restaurant's days-ahead limit is refused until staff confirm it (`confirmed: true`;
+  the client asks in `client/src/lib/api.ts`). Minimum notice will matter once guests book online.
+- **Sign-in limit**: 10 failed attempts per account in 15 minutes, kept in memory. It isn't per address,
+  because restaurants behind the host's proxy can share one, so it doesn't slow someone trying one
+  password across many accounts.
 - **Timezones**: the server computes every calendar day, shift match, pacing
-  slot and report range in `RESTAURANT_TIMEZONE` (`server/src/lib/time.ts`).
+  slot and report range in the restaurant's timezone (`server/src/lib/time.ts`).
   The client still does its own date math in the device's timezone rather
   than the restaurant's, so a device set to a different zone shows shifted
   times — it gets a red warning banner instead (`TimezoneMismatchBanner`).
@@ -170,11 +176,10 @@ real is the same fix as above; both endpoints would call the same
   (`LARGE_PARTY_THRESHOLD`); "short-notice" is booked within 3 hours of the
   reservation time (`SHORT_NOTICE_WINDOW_MS`) — all three are tunable
   assumptions, not derived from a product spec.
-- **General**: single-location only (see Multi-location above). The server
-  has an automated suite (`server/test/`, run with `npm test` against a
+- **General**: the server has an automated suite (`server/test/`, run with `npm test` against a
   dedicated `dinovo_test` database): unit tests for the date, turn-time,
   wait-quote and status-transition logic, and API tests for error handling,
-  timezone-correct day/shift/pacing matching, table conflicts, combinations,
+  timezone-correct day/shift/pacing matching, separation between restaurants, table conflicts, combinations,
   blocks, status transitions, waitlist seating, and socket auth. There's no
   CI wiring yet, and the client has no automated tests — its UI was verified
   with scripted Playwright passes during development.

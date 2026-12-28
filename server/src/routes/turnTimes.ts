@@ -1,6 +1,5 @@
 import { Router } from "express";
 import { z } from "zod";
-import { prisma } from "../lib/prisma";
 import { authenticate, authorize } from "../middleware/auth";
 import { DEFAULT_TURN_MINUTES } from "../lib/turnTimes";
 import { MAX_DURATION_MINUTES } from "../lib/tableAvailability";
@@ -10,8 +9,8 @@ const router = Router();
 router.use(authenticate);
 
 // Read for every role — the reservation book shows each party's expected table time.
-router.get("/", async (_req, res) => {
-  const rules = await prisma.turnTime.findMany({ orderBy: [{ shiftId: "asc" }, { maxPartySize: "asc" }] });
+router.get("/", async (req, res) => {
+  const rules = await req.db.turnTime.findMany({ orderBy: [{ shiftId: "asc" }, { maxPartySize: "asc" }] });
   res.json({ defaultMinutes: DEFAULT_TURN_MINUTES, rules });
 });
 
@@ -40,13 +39,13 @@ router.put("/", authorize("ADMIN", "MANAGER"), async (req, res) => {
   }
   const { shiftId, rules } = parsed.data;
   if (shiftId) {
-    const shift = await prisma.shift.findUnique({ where: { id: shiftId } });
+    const shift = await req.db.shift.findUnique({ where: { id: shiftId } });
     if (!shift) return res.status(404).json({ error: "Shift not found" });
   }
 
-  const saved = await prisma.$transaction(async (tx) => {
+  const saved = await req.db.$transaction(async (tx) => {
     await tx.turnTime.deleteMany({ where: { shiftId } });
-    await tx.turnTime.createMany({ data: rules.map((r) => ({ ...r, shiftId })) });
+    await tx.turnTime.createMany({ data: rules.map((r) => ({ ...r, shiftId, restaurantId: req.restaurant.id })) });
     return tx.turnTime.findMany({ where: { shiftId }, orderBy: { maxPartySize: "asc" } });
   });
   res.json(saved);

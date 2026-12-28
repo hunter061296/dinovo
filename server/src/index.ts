@@ -2,6 +2,7 @@ import "dotenv/config";
 import http from "http";
 import { createApp } from "./app";
 import { createSocketServer, setIO } from "./lib/socket";
+import { fillLegacyTimezone } from "./lib/legacyTimezone";
 
 const PORT = Number(process.env.PORT) || 4000;
 
@@ -16,6 +17,13 @@ io.on("connection", (socket) => {
   socket.on("disconnect", () => console.log(`Socket disconnected: ${socket.id}`));
 });
 
-httpServer.listen(PORT, () => {
-  console.log(`Dinovo server listening on http://localhost:${PORT}`);
-});
+fillLegacyTimezone()
+  .then(() => {
+    httpServer.listen(PORT, () => {
+      console.log(`Dinovo server listening on http://localhost:${PORT}`);
+    });
+  })
+  .catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });

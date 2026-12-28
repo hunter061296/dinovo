@@ -1,4 +1,4 @@
-import { prisma } from "./prisma";
+import type { ScopedDb } from "./tenant";
 
 // Auto-tag thresholds — tune here, referenced from NOTES.md.
 export const REGULAR_VISIT_THRESHOLD = 5;
@@ -21,8 +21,8 @@ const MS_PER_DAY = 24 * 60 * 60 * 1000;
 // visit history, and overwrites Guest.autoTags with the result. Kept entirely separate from the
 // host-editable `tags` field (see schema comment) so this can safely run after every status
 // change without disturbing anything a host set manually.
-export async function recomputeAutoTags(guestId: string): Promise<void> {
-  const guest = await prisma.guest.findUnique({
+export async function recomputeAutoTags(db: ScopedDb, guestId: string): Promise<void> {
+  const guest = await db.guest.findUnique({
     where: { id: guestId },
     include: {
       reservations: { where: { status: "COMPLETED" }, orderBy: { dateTime: "desc" }, take: 1 },
@@ -47,5 +47,5 @@ export async function recomputeAutoTags(guestId: string): Promise<void> {
   if (isLapsing) autoTags.push(AUTO_TAG_LAPSING);
   if (isFrequentNoShow) autoTags.push(AUTO_TAG_FREQUENT_NO_SHOW);
 
-  await prisma.guest.update({ where: { id: guestId }, data: { autoTags } });
+  await db.guest.update({ where: { id: guestId }, data: { autoTags } });
 }

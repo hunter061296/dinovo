@@ -1,7 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import type { Prisma } from "@prisma/client";
-import { prisma } from "../lib/prisma";
+import type { ScopedDb } from "../lib/tenant";
 import { withTableHoldLock } from "../lib/tableLock";
 import { authenticate } from "../middleware/auth";
 import { conflictMessage, findConflict } from "../lib/tableAvailability";
@@ -21,8 +20,8 @@ router.get("/", async (req, res) => {
   if (!dateParam || !ISO_DATE_REGEX.test(dateParam)) {
     return res.status(400).json({ error: "date query param is required (YYYY-MM-DD)" });
   }
-  const { start, end } = zonedDayBounds(dateParam);
-  const blocks = await prisma.tableBlock.findMany({
+  const { start, end } = zonedDayBounds(dateParam, req.restaurant.timezone);
+  const blocks = await req.db.tableBlock.findMany({
     where: { startsAt: { lt: end }, endsAt: { gt: start } },
     include,
     orderBy: { startsAt: "asc" },
@@ -37,7 +36,7 @@ const blockSchema = z.object({
   reason: z.string().trim().max(200).optional().nullable(),
 });
 
-async function validateBlock(tx: Prisma.TransactionClient, data: z.infer<typeof blockSchema>) {
+async function validateBlock(tx: ScopedDb, tz: string, data: z.infer<typeof blockSchema>) {
   if (data.endsAt <= data.startsAt) return "Block end must be after its start";
   const table = await tx.restaurantTable.findUnique({ where: { id: data.tableId } });
   if (!table) return "Table not found";
@@ -48,7 +47,7 @@ async function validateBlock(tx: Prisma.TransactionClient, data: z.infer<typeof 
     durationMinutes: (data.endsAt.getTime() - data.startsAt.getTime()) / 60_000,
     ignoreBlocks: true,
   });
-  if (conflict) return conflictMessage(conflict);
+  if (conflict) return conflictMessage(conflict, tz);
   return null;
 }
 
@@ -57,11 +56,11 @@ router.post("/", async (req, res) => {
   if (!parsed.success) {
     return res.status(400).json({ error: parsed.error.issues[0].message });
   }
-  const result = await withTableHoldLock(async (tx) => {
-    const error = await validateBlock(tx, parsed.data);
+  const result = await withTableHoldLock(req.db, req.restaurant.id, async (tx) => {
+    const error = await validateBlock(tx, req.restaurant.timezone, parsed.data);
     if (error) return { error, status: error === "Table not found" ? 404 : 409 };
     const block = await tx.tableBlock.create({
-      data: { ...parsed.data, reason: parsed.data.reason || null, createdById: req.user!.sub },
+      data: { ...parsed.data, restaurantId: req.restaurant.id, reason: parsed.data.reason || null, createdById: req.user!.sub },
       include,
     });
     return { block };
@@ -75,7 +74,7 @@ router.patch("/:id", async (req, res) => {
   if (!parsed.success) {
     return res.status(400).json({ error: parsed.error.issues[0].message });
   }
-  const result = await withTableHoldLock(async (tx) => {
+  const result = await withTableHoldLock(req.db, req.restaurant.id, async (tx) => {
     const existing = await tx.tableBlock.findUnique({ where: { id: req.params.id } });
     if (!existing) return { error: "Block not found", status: 404 };
 
@@ -85,7 +84,7 @@ router.patch("/:id", async (req, res) => {
       endsAt: parsed.data.endsAt ?? existing.endsAt,
       reason: parsed.data.reason !== undefined ? parsed.data.reason : existing.reason,
     };
-    const error = await validateBlock(tx, merged);
+    const error = await validateBlock(tx, req.restaurant.timezone, merged);
     if (error) return { error, status: error === "Table not found" ? 404 : 409 };
 
     const block = await tx.tableBlock.update({
@@ -100,7 +99,7 @@ router.patch("/:id", async (req, res) => {
 });
 
 router.delete("/:id", async (req, res) => {
-  await prisma.tableBlock.delete({ where: { id: req.params.id } });
+  await req.db.tableBlock.delete({ where: { id: req.params.id } });
   res.status(204).send();
 });
 

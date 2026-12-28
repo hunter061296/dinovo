@@ -1,4 +1,5 @@
-import type { Prisma, ReservationStatus } from "@prisma/client";
+import type { ReservationStatus } from "@prisma/client";
+import type { ScopedDb } from "./tenant";
 import { formatZonedTime } from "./time";
 import { loadTurnTimes, maxTurnMinutes, reservationDuration } from "./turnTimes";
 
@@ -32,7 +33,7 @@ export function intervalsOverlap(aStart: number, aEnd: number, bStart: number, b
 
 // Takes the caller's transaction because the answer is only trustworthy inside withTableHoldLock
 // (lib/tableLock.ts), together with the write that depends on it.
-export async function findConflict(tx: Prisma.TransactionClient, params: {
+export async function findConflict(tx: ScopedDb, params: {
   tableIds: string[];
   start: Date;
   durationMinutes: number;
@@ -99,10 +100,10 @@ export async function findConflict(tx: Prisma.TransactionClient, params: {
   return null;
 }
 
-export function conflictMessage(conflict: TableConflict): string {
+export function conflictMessage(conflict: TableConflict, tz: string): string {
   if (conflict.kind === "block") {
     const why = conflict.reason ? ` (${conflict.reason})` : "";
-    return `Table ${conflict.tableNumber} is blocked ${formatZonedTime(conflict.startsAt)} – ${formatZonedTime(conflict.endsAt)}${why}.`;
+    return `Table ${conflict.tableNumber} is blocked ${formatZonedTime(conflict.startsAt, tz)} – ${formatZonedTime(conflict.endsAt, tz)}${why}.`;
   }
-  return `Table ${conflict.tableNumber} is already booked for ${conflict.guestName} at ${formatZonedTime(conflict.dateTime)}, and the two parties' table times overlap.`;
+  return `Table ${conflict.tableNumber} is already booked for ${conflict.guestName} at ${formatZonedTime(conflict.dateTime, tz)}, and the two parties' table times overlap.`;
 }

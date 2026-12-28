@@ -10,13 +10,19 @@ export function setIO(instance: Server) {
   io = instance;
 }
 
+const restaurantRoom = (restaurantId: string) => `restaurant:${restaurantId}`;
 const userRoom = (userId: string) => `user:${userId}`;
 
 export function disconnectUser(userId: string) {
   getIO().in(userRoom(userId)).disconnectSockets(true);
 }
 
-export function getIO(): Server {
+// The only way to broadcast: every event goes to one restaurant's screens, never to everyone's.
+export function emitTo(restaurantId: string, event: string, payload: unknown) {
+  getIO().to(restaurantRoom(restaurantId)).emit(event, payload);
+}
+
+function getIO(): Server {
   if (!io) throw new Error("Socket.io has not been initialized yet");
   return io;
 }
@@ -33,11 +39,11 @@ export function createSocketServer(httpServer: http.Server, clientOrigin: string
       return next(new Error("Missing authentication token"));
     }
     try {
-      const user = await resolveSession(token);
-      if (!user) return next(new Error("Invalid session"));
-      socket.data.user = user;
-      // Lets disconnectUser() below reach every screen this person has open.
-      await socket.join(userRoom(user.sub));
+      const session = await resolveSession(token);
+      if (!session) return next(new Error("Invalid session"));
+      socket.data.user = session.user;
+      // Lets disconnectUser() and emitTo() above reach the right screens.
+      await socket.join([userRoom(session.user.sub), restaurantRoom(session.restaurant.id)]);
       next();
     } catch {
       next(new Error("Invalid or expired token"));

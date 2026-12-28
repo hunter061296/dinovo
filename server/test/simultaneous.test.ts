@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { prisma } from "../src/lib/prisma";
-import { as, at, makeGuest, makeTable } from "./helpers";
+import { RESTAURANT_ID, as, at, makeGuest, makeTable } from "./helpers";
 
 // Each case repeats, since a race that's only usually lost would otherwise pass by luck.
 const ROUNDS = 10;
@@ -22,7 +22,7 @@ describe("two hosts saving at the same moment", () => {
     for (let i = 0; i < ROUNDS; i++) {
       const table = await makeTable();
       const [r1, r2] = await Promise.all(
-        [1, 2].map(() => prisma.reservation.create({ data: { guestId: guest.id, partySize: 2, dateTime: at(19) } })),
+        [1, 2].map(() => prisma.reservation.create({ data: { restaurantId: RESTAURANT_ID, guestId: guest.id, partySize: 2, dateTime: at(19) } })),
       );
       const move = (id: string) => host.patch(`/api/reservations/${id}`, { tableId: table.id });
       expect(statuses(await Promise.all([move(r1.id), move(r2.id)]))).toEqual([200, 409]);

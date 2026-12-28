@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { api, getToken, setToken, clearToken } from "./api";
 import { disconnectSocket, withSocketPaused } from "./socket";
 import type { AuthUser } from "./types";
@@ -14,6 +15,7 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient();
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -32,6 +34,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   async function login(email: string, password: string) {
     const res = await api.post("/auth/login", { email, password });
+    // The next person to sign in on a shared device may work at another restaurant, so nothing the
+    // last one loaded may still be on screen.
+    queryClient.clear();
     setToken(res.data.token);
     setUser(res.data.user);
   }
@@ -47,6 +52,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     clearToken();
     disconnectSocket();
     setUser(null);
+    queryClient.clear();
   }
 
   return <AuthContext.Provider value={{ user, loading, login, logout, changePassword }}>{children}</AuthContext.Provider>;

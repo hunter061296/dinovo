@@ -47,42 +47,99 @@ enum WaitlistStatus {
 
 // ---------- Models ----------
 
+// One customer of Dinovo. Every other row belongs to exactly one restaurant, and staff only ever
+// reach their own: see server/src/lib/tenant.ts, which scopes every query a route makes.
+model Restaurant {
+  id             String   @id @default(uuid())
+  name           String
+  // IANA name (e.g. "America/New_York"). Every "which day / which shift" question is answered in
+  // this zone, never the server's. Empty only between the migration that introduced this table and
+  // the first server start after it, which fills it in (see lib/legacyTimezone.ts).
+  timezone       String
+  phone          String?
+  address        String?
+  website        String?
+  // How far ahead staff can book without being asked to confirm.
+  maxAdvanceDays Int      @default(90)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  users           User[]
+  sections        Section[]
+  tables          RestaurantTable[]
+  guests          Guest[]
+  shifts          Shift[]
+  pacingRules     PacingRule[]
+  turnTimes       TurnTime[]
+  combinations    TableCombination[]
+  blocks          TableBlock[]
+  reservations    Reservation[]
+  waitlistEntries WaitlistEntry[]
+  closures        Closure[]
+
+  @@map("restaurants")
+}
+
+// A calendar day the restaurant is closed (holiday, private buyout), in its own timezone.
+model Closure {
+  id           String     @id @default(uuid())
+  restaurantId String
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id])
+  date         String // YYYY-MM-DD
+  reason       String?
+  createdAt    DateTime   @default(now())
+
+  @@unique([restaurantId, date])
+  @@map("closures")
+}
+
 model User {
-  id           String   @id @default(uuid())
-  email        String   @unique
-  passwordHash String
-  name         String
-  role         Role     @default(HOST)
-  isActive     Boolean  @default(true)
+  id              String     @id @default(uuid())
+  restaurantId    String
+  restaurant      Restaurant @relation(fields: [restaurantId], references: [id])
+  email           String     @unique
+  passwordHash    String
+  name            String
+  role            Role       @default(HOST)
+  isActive        Boolean    @default(true)
+  // Can add restaurants to Dinovo (routes/platform.ts). Gives no access to their data, and no API
+  // route can grant it.
+  isPlatformAdmin Boolean    @default(false)
   // Carried in every JWT; bumping it signs the user out everywhere (password change, deactivation).
-  tokenVersion Int      @default(0)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  tokenVersion    Int        @default(0)
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
 
   createdReservations Reservation[] @relation("ReservationCreatedBy")
   createdTableBlocks  TableBlock[]  @relation("TableBlockCreatedBy")
 
+  @@index([restaurantId])
   @@map("users")
 }
 
 // Named floor areas (Patio, Bar, Main Dining, ...) a table can belong to. Optional — a table
 // with no section just shows up under "All tables".
 model Section {
-  id        String   @id @default(uuid())
-  name      String   @unique
-  position  Int      @default(0)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id           String     @id @default(uuid())
+  restaurantId String
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id])
+  name         String
+  position     Int        @default(0)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
 
   tables RestaurantTable[]
 
+  @@unique([restaurantId, name])
   @@map("sections")
 }
 
 // The floor plan. "RestaurantTable" avoids clashing with the SQL keyword TABLE.
 model RestaurantTable {
   id              String      @id @default(uuid())
-  number          Int         @unique
+  restaurantId    String
+  restaurant      Restaurant  @relation(fields: [restaurantId], references: [id])
+  number          Int
   capacity        Int
   shape           TableShape  @default(SQUARE)
   positionX       Float       @default(0)
@@ -102,73 +159,85 @@ model RestaurantTable {
   combinations     TableCombination[] @relation("CombinationTables")
   blocks           TableBlock[]
 
+  @@unique([restaurantId, number])
   @@map("restaurant_tables")
 }
 
 model Guest {
-  id                  String   @id @default(uuid())
+  id                  String     @id @default(uuid())
+  restaurantId        String
+  restaurant          Restaurant @relation(fields: [restaurantId], references: [id])
   firstName           String
   lastName            String
   phone               String?
   email               String?
-  visitCount          Int      @default(0)
+  visitCount          Int        @default(0)
   // Incremented on the transition into NO_SHOW, mirroring how visitCount tracks COMPLETED —
   // see server/src/routes/reservations.ts.
-  noShowCount         Int      @default(0)
+  noShowCount         Int        @default(0)
   // Incremented on the transition into CANCELLED, same pattern as noShowCount.
-  cancellationCount   Int      @default(0)
-  tags                String[] @default([])
+  cancellationCount   Int        @default(0)
+  tags                String[]   @default([])
   // System-computed tags (e.g. "Regular", "Lapsing" — see server/src/lib/guestTags.ts), kept
   // separate from the manually-edited `tags` above so a host un-tagging something manual is
   // never re-applied by the next automated pass, and an auto-tag disappearing never touches a
   // host's manual tags. The UI merges both for display with a visual distinction.
-  autoTags            String[] @default([])
-  notes               String?  @db.Text
+  autoTags            String[]   @default([])
+  notes               String?    @db.Text
   // Short label (e.g. "Anniversary") plus a month/day-only date ("MM-DD" — no year, since we
   // don't need one to remind a host it's coming up every year).
   specialOccasion     String?
   specialOccasionDate String?
-  createdAt           DateTime @default(now())
-  updatedAt           DateTime @updatedAt
+  // Set when staff delete the guest: their details are wiped, but the row stays so past visits still
+  // count in reports. Hidden everywhere guests are listed or searched.
+  deletedAt           DateTime?
+  createdAt           DateTime   @default(now())
+  updatedAt           DateTime   @updatedAt
 
   reservations Reservation[]
 
   // Guests are commonly looked up by phone/email at the host stand.
   @@index([phone])
   @@index([email])
+  @@index([restaurantId])
   @@map("guests")
 }
 
 model Shift {
-  id           String   @id @default(uuid())
+  id           String     @id @default(uuid())
+  restaurantId String
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id])
   name         String
   dayOfWeek    Int // 0 = Sunday .. 6 = Saturday
   // Stored as minutes-from-midnight so pacing/time-slot math is plain integer arithmetic.
   startMinutes Int
   endMinutes   Int
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
 
   pacingRules  PacingRule[]
   turnTimes    TurnTime[]
   reservations Reservation[]
 
-  @@index([dayOfWeek])
+  @@index([restaurantId, dayOfWeek])
   @@map("shifts")
 }
 
 model PacingRule {
-  id              String   @id @default(uuid())
+  id              String     @id @default(uuid())
+  restaurantId    String
+  restaurant      Restaurant @relation(fields: [restaurantId], references: [id])
   shiftId         String
-  shift           Shift    @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+  shift           Shift      @relation(fields: [shiftId], references: [id], onDelete: Cascade)
   // Start of the time slot this rule governs, minutes-from-midnight (e.g. 18:00 = 1080).
   timeSlotMinutes Int
   maxCovers       Int
   maxPartySize    Int
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
 
   @@unique([shiftId, timeSlotMinutes])
+  @@index([restaurantId])
   @@map("pacing_rules")
 }
 
@@ -176,92 +245,103 @@ model PacingRule {
 // `minutes`". Rules with a shiftId override the house defaults (shiftId null) for that shift — a
 // shift with any rules of its own uses only those. See server/src/lib/turnTimes.ts for the lookup.
 model TurnTime {
-  id           String   @id @default(uuid())
+  id           String     @id @default(uuid())
+  restaurantId String
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id])
   shiftId      String?
-  shift        Shift?   @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+  shift        Shift?     @relation(fields: [shiftId], references: [id], onDelete: Cascade)
   maxPartySize Int
   minutes      Int
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
 
   // Postgres treats NULLs as distinct, so this only guards per-shift rules; the route enforces
   // uniqueness for house defaults (shiftId null).
   @@unique([shiftId, maxPartySize])
+  @@index([restaurantId])
   @@map("turn_times")
 }
 
 // A predefined set of tables pushed together for a large party (e.g. T4 + T5 seat 10). A
 // reservation assigned to a combination occupies every member table.
 model TableCombination {
-  id        String   @id @default(uuid())
-  capacity  Int
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id           String     @id @default(uuid())
+  restaurantId String
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id])
+  capacity     Int
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
 
   tables       RestaurantTable[] @relation("CombinationTables")
   reservations Reservation[]
 
+  @@index([restaurantId])
   @@map("table_combinations")
 }
 
 // A table held out of service for a time range (VIP hold, maintenance, private event). Blocks
 // conflict with reservations exactly like another booking would.
 model TableBlock {
-  id          String          @id @default(uuid())
-  tableId     String
-  table       RestaurantTable @relation(fields: [tableId], references: [id], onDelete: Cascade)
-  startsAt    DateTime
-  endsAt      DateTime
-  reason      String?
-  createdById String?
-  createdBy   User?           @relation("TableBlockCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
-  createdAt   DateTime        @default(now())
-  updatedAt   DateTime        @updatedAt
+  id           String          @id @default(uuid())
+  restaurantId String
+  restaurant   Restaurant      @relation(fields: [restaurantId], references: [id])
+  tableId      String
+  table        RestaurantTable @relation(fields: [tableId], references: [id], onDelete: Cascade)
+  startsAt     DateTime
+  endsAt       DateTime
+  reason       String?
+  createdById  String?
+  createdBy    User?           @relation("TableBlockCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
 
   @@index([tableId, startsAt])
+  @@index([restaurantId])
   @@map("table_blocks")
 }
 
 model Reservation {
-  id        String            @id @default(uuid())
-  guestId   String
-  guest     Guest             @relation(fields: [guestId], references: [id])
-  partySize Int
-  dateTime  DateTime
-  status    ReservationStatus @default(BOOKED)
-  tableId   String?
-  table     RestaurantTable?  @relation(fields: [tableId], references: [id], onDelete: SetNull)
+  id                String            @id @default(uuid())
+  restaurantId      String
+  restaurant        Restaurant        @relation(fields: [restaurantId], references: [id])
+  guestId           String
+  guest             Guest             @relation(fields: [guestId], references: [id])
+  partySize         Int
+  dateTime          DateTime
+  status            ReservationStatus @default(BOOKED)
+  tableId           String?
+  table             RestaurantTable?  @relation(fields: [tableId], references: [id], onDelete: SetNull)
   // Set when the party is booked on a TableCombination; `tableId` then holds the combination's
   // lowest-numbered table, so everything that shows "Table N" keeps working.
-  combinationId String?
-  combination   TableCombination? @relation(fields: [combinationId], references: [id], onDelete: SetNull)
+  combinationId     String?
+  combination       TableCombination? @relation(fields: [combinationId], references: [id], onDelete: SetNull)
   // Host override of how long this party holds the table (e.g. resized on the grid view). Null
   // means "use the TurnTime rule for this party size and shift".
-  durationMinutes Int?
-  shiftId   String?
-  shift     Shift?            @relation(fields: [shiftId], references: [id])
+  durationMinutes   Int?
+  shiftId           String?
+  shift             Shift?            @relation(fields: [shiftId], references: [id])
   // Per-visit occasion tags (e.g. "Anniversary", "Date Night") — separate from the guest-level
   // Guest.tags above, which describe the person rather than this one visit.
-  tags      String[]          @default([])
+  tags              String[]          @default([])
   // Replaces the old single `notes` field with OpenTable-style structured note fields. See
   // migration 20260924000000_reservation_detail_fields for the notes -> generalNote backfill.
-  generalNote   String? @db.Text
-  offerNote     String? @db.Text
-  foodDrinkNote String? @db.Text
-  seatingNote   String? @db.Text
+  generalNote       String?           @db.Text
+  offerNote         String?           @db.Text
+  foodDrinkNote     String?           @db.Text
+  seatingNote       String?           @db.Text
   // When true, this reservation's covers are excluded from its slot's PacingRule.maxCovers check
   // (client lib/pacing.ts, server lib/pacing.ts) — a host's escape hatch for a party pacing
   // shouldn't block (a VIP, a comp'd table) without having to raise the whole slot's cap.
-  excludeFromPacing Boolean @default(false)
-  seatedAt    DateTime?
-  completedAt DateTime?
-  createdById String?
-  createdBy   User?             @relation("ReservationCreatedBy", fields: [createdById], references: [id])
-  createdAt   DateTime          @default(now())
-  updatedAt   DateTime          @updatedAt
+  excludeFromPacing Boolean           @default(false)
+  seatedAt          DateTime?
+  completedAt       DateTime?
+  createdById       String?
+  createdBy         User?             @relation("ReservationCreatedBy", fields: [createdById], references: [id])
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
 
   // The day-view timeline and pacing checks both filter/sort by time.
-  @@index([dateTime])
+  @@index([restaurantId, dateTime])
   @@index([tableId])
   @@index([guestId])
   @@index([combinationId])
@@ -270,6 +350,8 @@ model Reservation {
 
 model WaitlistEntry {
   id                String           @id @default(uuid())
+  restaurantId      String
+  restaurant        Restaurant       @relation(fields: [restaurantId], references: [id])
   guestName         String
   phone             String?
   partySize         Int
@@ -281,6 +363,6 @@ model WaitlistEntry {
   seatedAt          DateTime?
   updatedAt         DateTime         @updatedAt
 
-  @@index([status])
+  @@index([restaurantId, status])
   @@map("waitlist_entries")
 }

@@ -13,6 +13,8 @@ import { WaitlistPage } from "./pages/WaitlistPage";
 import { GuestbookPage } from "./pages/GuestbookPage";
 import { GuestProfilePage } from "./pages/GuestProfilePage";
 import { ShiftsPage } from "./pages/ShiftsPage";
+import { RestaurantSettingsPage } from "./pages/RestaurantSettingsPage";
+import { RestaurantsPage } from "./pages/RestaurantsPage";
 import { ReportsPage } from "./pages/ReportsPage";
 
 export default function App() {
@@ -38,10 +40,15 @@ export default function App() {
                 <Route path="/floor-plan/settings" element={<FloorPlanSettingsPage />} />
                 <Route path="/shifts" element={<ShiftsPage />} />
                 <Route path="/reports" element={<ReportsPage />} />
+                <Route path="/settings" element={<RestaurantSettingsPage />} />
               </Route>
 
               <Route element={<ProtectedRoute roles={["ADMIN"]} />}>
                 <Route path="/users" element={<UsersPage />} />
+              </Route>
+
+              <Route element={<ProtectedRoute platform />}>
+                <Route path="/restaurants" element={<RestaurantsPage />} />
               </Route>
             </Route>
           </Route>

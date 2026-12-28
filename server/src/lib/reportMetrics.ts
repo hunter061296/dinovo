@@ -1,5 +1,5 @@
 import { Reservation, Shift } from "@prisma/client";
-import { prisma } from "./prisma";
+import type { ScopedDb } from "./tenant";
 import { addDaysToISODate, zonedDayBounds, zonedParts } from "./time";
 
 export interface ReportSummary {
@@ -12,7 +12,7 @@ export interface ReportSummary {
   reservationsByHour: { hour: number; count: number }[];
 }
 
-export function computeReportSummary(reservations: Reservation[]): ReportSummary {
+export function computeReportSummary(reservations: Reservation[], tz: string): ReportSummary {
   const total = reservations.length;
   const cancelled = reservations.filter((r) => r.status === "CANCELLED");
   const noShows = reservations.filter((r) => r.status === "NO_SHOW");
@@ -37,7 +37,7 @@ export function computeReportSummary(reservations: Reservation[]): ReportSummary
 
   const hourCounts = new Map<number, number>();
   for (const r of reservations) {
-    const hour = zonedParts(r.dateTime).hour;
+    const hour = zonedParts(r.dateTime, tz).hour;
     hourCounts.set(hour, (hourCounts.get(hour) ?? 0) + 1);
   }
   const reservationsByHour = Array.from(hourCounts.entries())
@@ -77,12 +77,14 @@ export interface ShiftOccurrenceMetrics {
 // from a (shift, date) pair — used both for "today's" numbers and for each of the trailing
 // weeks' numbers the trend comparison averages over.
 export async function computeShiftOccurrence(
+  db: ScopedDb,
+  tz: string,
   shift: Pick<Shift, "id" | "startMinutes" | "endMinutes">,
   date: string
 ): Promise<ShiftOccurrenceMetrics> {
-  const { start: dayStart, end: dayEnd } = zonedDayBounds(date);
+  const { start: dayStart, end: dayEnd } = zonedDayBounds(date, tz);
 
-  const reservations = await prisma.reservation.findMany({
+  const reservations = await db.reservation.findMany({
     where: { shiftId: shift.id, dateTime: { gte: dayStart, lt: dayEnd } },
   });
 
@@ -100,13 +102,13 @@ export async function computeShiftOccurrence(
 
   // Walk-ins aren't tied to a Shift record, so match them by the shift's own time-of-day window
   // on this same calendar date instead of a shiftId.
-  const walkIns = await prisma.waitlistEntry.findMany({
+  const walkIns = await db.waitlistEntry.findMany({
     where: { status: "SEATED", seatedAt: { gte: dayStart, lt: dayEnd } },
   });
   const walkInCovers = walkIns
     .filter((w) => {
       if (!w.seatedAt) return false;
-      const minutes = zonedParts(w.seatedAt).minutesOfDay;
+      const minutes = zonedParts(w.seatedAt, tz).minutesOfDay;
       return minutes >= shift.startMinutes && minutes < shift.endMinutes;
     })
     .reduce((sum, w) => sum + w.partySize, 0);
@@ -142,14 +144,14 @@ export interface ShiftOverviewResponse {
 // comparison averages over — tunable, called out to the product owner rather than picked silently.
 export const TREND_LOOKBACK_OCCURRENCES = 4;
 
-export async function computeShiftOverview(shift: Shift, date: string): Promise<ShiftOverviewResponse> {
-  const current = await computeShiftOccurrence(shift, date);
+export async function computeShiftOverview(db: ScopedDb, tz: string, shift: Shift, date: string): Promise<ShiftOverviewResponse> {
+  const current = await computeShiftOccurrence(db, tz, shift, date);
 
   const trailingDates = Array.from(
     { length: TREND_LOOKBACK_OCCURRENCES },
     (_, i) => addDaysToISODate(date, -(i + 1) * 7)
   );
-  const trailing = await Promise.all(trailingDates.map((d) => computeShiftOccurrence(shift, d)));
+  const trailing = await Promise.all(trailingDates.map((d) => computeShiftOccurrence(db, tz, shift, d)));
 
   const avg = (key: keyof ShiftOccurrenceMetrics): number | null =>
     trailing.length ? trailing.reduce((sum, t) => sum + (t[key] as number), 0) / trailing.length : null;

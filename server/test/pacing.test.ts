@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { prisma } from "../src/lib/prisma";
-import { as, at, makeDinnerShift, makeGuest, mins } from "./helpers";
+import { RESTAURANT_ID, as, at, makeDinnerShift, makeGuest, mins } from "./helpers";
 
 describe("pacing caps", () => {
   it("applies the 9pm slot's cap in the restaurant's timezone", async () => {
     const host = await as("HOST");
     const shift = await makeDinnerShift();
-    await prisma.pacingRule.create({ data: { shiftId: shift.id, timeSlotMinutes: mins(21), maxCovers: 4, maxPartySize: 6 } });
+    await prisma.pacingRule.create({ data: { restaurantId: RESTAURANT_ID, shiftId: shift.id, timeSlotMinutes: mins(21), maxCovers: 4, maxPartySize: 6 } });
 
     const g1 = await makeGuest();
     const first = await host.post("/api/reservations", { guestId: g1.id, partySize: 4, dateTime: at(21).toISOString() });
@@ -22,7 +22,7 @@ describe("pacing caps", () => {
   it("doesn't count excluded parties", async () => {
     const host = await as("HOST");
     const shift = await makeDinnerShift();
-    await prisma.pacingRule.create({ data: { shiftId: shift.id, timeSlotMinutes: mins(19), maxCovers: 4, maxPartySize: 6 } });
+    await prisma.pacingRule.create({ data: { restaurantId: RESTAURANT_ID, shiftId: shift.id, timeSlotMinutes: mins(19), maxCovers: 4, maxPartySize: 6 } });
     const g1 = await makeGuest();
     await host.post("/api/reservations", { guestId: g1.id, partySize: 4, dateTime: at(19).toISOString(), excludeFromPacing: true });
     const g2 = await makeGuest();
