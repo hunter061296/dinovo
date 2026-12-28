@@ -15,6 +15,8 @@ import { GuestProfilePage } from "./pages/GuestProfilePage";
 import { ShiftsPage } from "./pages/ShiftsPage";
 import { RestaurantSettingsPage } from "./pages/RestaurantSettingsPage";
 import { RestaurantsPage } from "./pages/RestaurantsPage";
+import { BookPage } from "./pages/BookPage";
+import { OnlineBookingPage } from "./pages/OnlineBookingPage";
 import { ReportsPage } from "./pages/ReportsPage";
 
 export default function App() {
@@ -23,6 +25,9 @@ export default function App() {
       <AuthProvider>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
+          {/* For guests: no sign-in. */}
+          <Route path="/book/:slug" element={<BookPage />} />
+          <Route path="/booking/:token" element={<OnlineBookingPage />} />
 
           <Route element={<ProtectedRoute />}>
             {/* Deliberately outside <Layout> — no nav/sidebar to hide for a print stylesheet. */}

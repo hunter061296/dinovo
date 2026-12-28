@@ -57,6 +57,7 @@ export interface Reservation {
   guest: Guest;
   partySize: number;
   dateTime: string;
+  source: "STAFF" | "ONLINE";
   status: ReservationStatus;
   tableId: string | null;
   table: RestaurantTable | null;

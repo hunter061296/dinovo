@@ -4,7 +4,8 @@ A host-stand and reservation management tool for restaurants, each with its own
 private data: floor plan, live table status, the reservation book (list and a
 tables-by-time grid), a walk-in waitlist, a guestbook, shift/pacing and
 turn-time configuration, table combinations and blocks, and a reporting dashboard.
-There is no guest-facing booking site, no payments, and no ordering — see
+Guests can book and cancel online through a page each restaurant can turn on.
+There are no payments, no ordering and no emails or texts yet — see
 [NOTES.md](./NOTES.md) for what's stubbed and out of scope.
 
 ## Tech stack
@@ -75,6 +76,12 @@ restaurant's guests or bookings.
 Routes must query through `req.db`, which limits every query to the signed-in user's restaurant, and
 broadcast through `emitTo`. An id that arrives in a request and gets stored has to be looked up
 through `req.db` first. See `server/src/lib/tenant.ts` and `server/test/isolation.test.ts`.
+
+### Online booking
+
+Off until a manager turns it on under Settings → Online booking and picks a page
+address. Guests then book at `/book/<address>` without signing in, and get a private
+`/booking/<token>` link to see or cancel it. Open staff screens show an alert each time.
 
 ### Timezone
 

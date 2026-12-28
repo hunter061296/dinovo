@@ -28,15 +28,6 @@ real is the same fix as above; both endpoints would call the same
 
 ## Out of scope (and how I'd add them)
 
-- **Public booking widget.** This app is host-facing only. A public booking
-  flow would be a separate, unauthenticated surface (a small public app or a
-  handful of public routes) that creates `Reservation` + `Guest` records
-  through the existing API, reusing the Phase 8 pacing logic (`lib/pacing.ts`
-  on the client, `lib/reportMetrics.ts`/pacing rules on the server) so the
-  public flow can't overbook a slot the host stand itself would warn about.
-  Guests would need some lightweight identity (magic link or phone+OTP) to
-  manage/cancel their own booking.
-
 - **POS integration for auto table-statusing.** Table status (Open / Seated /
   Ordered / Needs Cleaning) is entirely host-driven right now — nobody's
   status click is verified against reality. A POS integration would listen
@@ -145,7 +136,11 @@ real is the same fix as above; both endpoints would call the same
   everywhere in the client) are in the device's timezone — see Timezones.
 - **Booking limits**: a day that has passed is always refused. A time outside every shift, on a closed
   day, or beyond the restaurant's days-ahead limit is refused until staff confirm it (`confirmed: true`;
-  the client asks in `client/src/lib/api.ts`). Minimum notice will matter once guests book online.
+  the client asks in `client/src/lib/api.ts`).
+- **Online booking** (`server/src/lib/onlineAvailability.ts`, `server/src/routes/public.ts`): guests are
+  only offered times that break no rule, and the table is given at booking. No email is sent, so the
+  booking page tells guests to save their link, and contact details aren't verified. The limit of 60
+  bookings per restaurant per 15 minutes is in memory. Guests can cancel online but not change a booking.
 - **Sign-in limit**: 10 failed attempts per account in 15 minutes, kept in memory. It isn't per address,
   because restaurants behind the host's proxy can share one, so it doesn't slow someone trying one
   password across many accounts.

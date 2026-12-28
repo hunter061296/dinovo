@@ -189,6 +189,7 @@ export function ReservationsPage() {
                         </div>
                         <div className="opacity-75">
                           {reservationTableLabel(r)} · {STATUS_LABELS[r.status]}
+                          {r.source === "ONLINE" && " · Online"}
                         </div>
                       </button>
                     ))

@@ -9,6 +9,7 @@ import { QuickSearch } from "./QuickSearch";
 import { ModalCloseButton } from "./Modal";
 import { useSocketConnected } from "../lib/socket";
 import { TimezoneMismatchBanner } from "./TimezoneMismatchBanner";
+import { OnlineBookingAlerts } from "./OnlineBookingAlerts";
 import { useRestaurant } from "../lib/restaurant";
 import { ChangePasswordModal } from "./ChangePasswordModal";
 
@@ -149,6 +150,7 @@ export function Layout() {
         </div>
       )}
       <TimezoneMismatchBanner />
+      <OnlineBookingAlerts />
 
       <main className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
         <Outlet />

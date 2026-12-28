@@ -39,6 +39,11 @@ enum ReservationStatus {
   CANCELLED
 }
 
+enum ReservationSource {
+  STAFF
+  ONLINE
+}
+
 enum WaitlistStatus {
   WAITING
   SEATED
@@ -50,19 +55,24 @@ enum WaitlistStatus {
 // One customer of Dinovo. Every other row belongs to exactly one restaurant, and staff only ever
 // reach their own: see server/src/lib/tenant.ts, which scopes every query a route makes.
 model Restaurant {
-  id             String   @id @default(uuid())
-  name           String
+  id                     String   @id @default(uuid())
+  name                   String
   // IANA name (e.g. "America/New_York"). Every "which day / which shift" question is answered in
   // this zone, never the server's. Empty only between the migration that introduced this table and
   // the first server start after it, which fills it in (see lib/legacyTimezone.ts).
-  timezone       String
-  phone          String?
-  address        String?
-  website        String?
+  timezone               String
+  phone                  String?
+  address                String?
+  website                String?
   // How far ahead staff can book without being asked to confirm.
-  maxAdvanceDays Int      @default(90)
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  maxAdvanceDays         Int      @default(90)
+  // The guest booking page, at /book/<slug>. Off until the restaurant turns it on.
+  slug                   String?  @unique
+  onlineBooking          Boolean  @default(false)
+  onlineMinNoticeMinutes Int      @default(60)
+  onlineMaxPartySize     Int      @default(8)
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
 
   users           User[]
   sections        Section[]
@@ -320,6 +330,9 @@ model Reservation {
   durationMinutes   Int?
   shiftId           String?
   shift             Shift?            @relation(fields: [shiftId], references: [id])
+  source            ReservationSource @default(STAFF)
+  // Lets a guest who booked online see and cancel this booking without an account.
+  manageToken       String?           @unique
   // Per-visit occasion tags (e.g. "Anniversary", "Date Night") — separate from the guest-level
   // Guest.tags above, which describe the person rather than this one visit.
   tags              String[]          @default([])

@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
+import { Prisma } from "@prisma/client";
 import { authenticate, authorize } from "../middleware/auth";
 import { ISO_DATE_REGEX, addDaysToISODate, isValidTimezone, todayISODate } from "../lib/time";
 
@@ -33,6 +34,15 @@ const updateSchema = z
     // http(s) only: this becomes a link guests can click, so "javascript:" must not get in.
     website: optionalText(300).refine((v) => v === null || /^https?:\/\/\S+$/i.test(v), "The website must start with https:// or http://"),
     maxAdvanceDays: z.number().int().min(1).max(730),
+    slug: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .max(60)
+      .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "The page address can only use letters, numbers and single dashes"),
+    onlineBooking: z.boolean(),
+    onlineMinNoticeMinutes: z.number().int().min(0).max(7 * 24 * 60),
+    onlineMaxPartySize: z.number().int().min(1).max(50),
   })
   .partial();
 
@@ -41,7 +51,18 @@ router.patch("/", authorize("ADMIN", "MANAGER"), async (req, res) => {
   if (!parsed.success) {
     return res.status(400).json({ error: parsed.error.issues[0].message });
   }
-  res.json(await req.db.restaurant.update({ where: { id: req.restaurant.id }, data: parsed.data }));
+  const { slug, onlineBooking } = parsed.data;
+  if (onlineBooking && !(slug ?? req.restaurant.slug)) {
+    return res.status(400).json({ error: "Choose an address for your booking page first" });
+  }
+  try {
+    res.json(await req.db.restaurant.update({ where: { id: req.restaurant.id }, data: parsed.data }));
+  } catch (err) {
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+      return res.status(409).json({ error: "Another restaurant already uses that page address" });
+    }
+    throw err;
+  }
 });
 
 // Closed days from today on. Past ones have no effect on anything.

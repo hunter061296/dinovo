@@ -27,7 +27,8 @@ api.interceptors.request.use((config) => {
 });
 
 // A 401 here always means the stored token is gone/invalid — bounce to login rather than
-// letting every screen handle that case individually.
+// letting every screen handle that case individually. Not from the guest pages: staff trying out
+// their own booking page may have an old sign-in on the device.
 api.interceptors.response.use(
   (response) => response,
   (error) => {
@@ -39,7 +40,7 @@ api.interceptors.response.use(
     }
     if (error.response?.status === 401) {
       clearToken();
-      if (window.location.pathname !== "/login") {
+      if (!/^\/(login|book|booking)(\/|$)/.test(window.location.pathname)) {
         window.location.href = "/login";
       }
     }
