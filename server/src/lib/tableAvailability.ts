@@ -1,5 +1,4 @@
-import { ReservationStatus } from "@prisma/client";
-import { prisma } from "./prisma";
+import type { Prisma, ReservationStatus } from "@prisma/client";
 import { formatZonedTime } from "./time";
 import { loadTurnTimes, maxTurnMinutes, reservationDuration } from "./turnTimes";
 
@@ -31,7 +30,9 @@ export function intervalsOverlap(aStart: number, aEnd: number, bStart: number, b
   return aStart < bEnd && bStart < aEnd;
 }
 
-export async function findConflict(params: {
+// Takes the caller's transaction because the answer is only trustworthy inside withTableHoldLock
+// (lib/tableLock.ts), together with the write that depends on it.
+export async function findConflict(tx: Prisma.TransactionClient, params: {
   tableIds: string[];
   start: Date;
   durationMinutes: number;
@@ -45,12 +46,12 @@ export async function findConflict(params: {
 
   const startMs = start.getTime();
   const endMs = startMs + durationMinutes * MINUTE_MS;
-  const rules = await loadTurnTimes();
+  const rules = await loadTurnTimes(tx);
   // A reservation that started up to the longest possible hold ago could still be at the table.
   const lookbackMs = Math.max(maxTurnMinutes(rules), MAX_DURATION_MINUTES) * MINUTE_MS;
 
   const [candidates, blocks] = await Promise.all([
-    prisma.reservation.findMany({
+    tx.reservation.findMany({
       where: {
         status: { in: OCCUPYING_STATUSES },
         dateTime: { gt: new Date(startMs - lookbackMs), lt: new Date(endMs) },
@@ -62,7 +63,7 @@ export async function findConflict(params: {
     }),
     ignoreBlocks
       ? Promise.resolve([])
-      : prisma.tableBlock.findMany({
+      : tx.tableBlock.findMany({
           where: { tableId: { in: tableIds }, startsAt: { lt: new Date(endMs) }, endsAt: { gt: start } },
           include: { table: true },
           orderBy: { startsAt: "asc" },

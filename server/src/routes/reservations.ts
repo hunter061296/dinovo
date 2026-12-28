@@ -6,6 +6,7 @@ import { authenticate } from "../middleware/auth";
 import { findShiftForDateTime } from "../lib/shiftMatch";
 import { checkPacingCap } from "../lib/pacing";
 import { findConflict, conflictMessage, occupiedTableIds, MAX_DURATION_MINUTES } from "../lib/tableAvailability";
+import { withTableHoldLock } from "../lib/tableLock";
 import { recomputeAutoTags } from "../lib/guestTags";
 import { getIO } from "../lib/socket";
 import { ISO_DATE_REGEX, zonedDayBounds } from "../lib/time";
@@ -86,9 +87,13 @@ type Assignment = { tableId: string | null; combinationId: string | null; tableI
 // Resolves a requested table or combination into what gets stored plus every table it occupies.
 // A combination stores its lowest-numbered table as `tableId` (see schema comment). Returns an
 // error string for an id that doesn't exist, rather than letting the insert hit a foreign key.
-async function resolveAssignment(tableId: string | null, combinationId: string | null): Promise<Assignment | string> {
+async function resolveAssignment(
+  tx: Prisma.TransactionClient,
+  tableId: string | null,
+  combinationId: string | null,
+): Promise<Assignment | string> {
   if (combinationId) {
-    const combination = await prisma.tableCombination.findUnique({
+    const combination = await tx.tableCombination.findUnique({
       where: { id: combinationId },
       include: { tables: { orderBy: { number: "asc" } } },
     });
@@ -96,7 +101,7 @@ async function resolveAssignment(tableId: string | null, combinationId: string |
     return { tableId: combination.tables[0].id, combinationId, tableIds: combination.tables.map((t) => t.id) };
   }
   if (tableId) {
-    const table = await prisma.restaurantTable.findUnique({ where: { id: tableId } });
+    const table = await tx.restaurantTable.findUnique({ where: { id: tableId } });
     if (!table) return "Table not found";
     return { tableId, combinationId: null, tableIds: [tableId] };
   }
@@ -116,45 +121,51 @@ router.post("/", async (req, res) => {
     if (!guest) return res.status(400).json({ error: "Guest not found" });
   }
 
-  const assignment = await resolveAssignment(parsed.data.tableId ?? null, parsed.data.combinationId ?? null);
-  if (typeof assignment === "string") return res.status(400).json({ error: assignment });
+  // Checking for a conflict and saving are one step — see lib/tableLock.ts.
+  const result = await withTableHoldLock(async (tx) => {
+    const assignment = await resolveAssignment(tx, parsed.data.tableId ?? null, parsed.data.combinationId ?? null);
+    if (typeof assignment === "string") return { error: assignment, status: 400 };
 
-  const [shift, rules] = await Promise.all([findShiftForDateTime(dateTime), loadTurnTimes()]);
-  const duration = reservationDuration(rules, { partySize, shiftId: shift?.id ?? null, durationMinutes: durationMinutes ?? null });
+    const [shift, rules] = await Promise.all([findShiftForDateTime(dateTime, tx), loadTurnTimes(tx)]);
+    const duration = reservationDuration(rules, { partySize, shiftId: shift?.id ?? null, durationMinutes: durationMinutes ?? null });
 
-  const conflict = await findConflict({ tableIds: assignment.tableIds, start: dateTime, durationMinutes: duration });
-  if (conflict) {
-    return res.status(409).json({ error: conflictMessage(conflict) });
-  }
+    const conflict = await findConflict(tx, { tableIds: assignment.tableIds, start: dateTime, durationMinutes: duration });
+    if (conflict) {
+      return { error: conflictMessage(conflict), status: 409 };
+    }
 
-  let guestId = parsed.data.guestId;
-  if (!guestId && parsed.data.newGuest) {
-    const g = parsed.data.newGuest;
-    const guest = await prisma.guest.create({
-      data: { firstName: g.firstName, lastName: g.lastName, phone: g.phone || null, email: g.email || null },
+    let guestId = parsed.data.guestId;
+    if (!guestId && parsed.data.newGuest) {
+      const g = parsed.data.newGuest;
+      const guest = await tx.guest.create({
+        data: { firstName: g.firstName, lastName: g.lastName, phone: g.phone || null, email: g.email || null },
+      });
+      guestId = guest.id;
+    }
+
+    const reservation = await tx.reservation.create({
+      data: {
+        guestId: guestId!,
+        partySize,
+        dateTime,
+        tableId: assignment.tableId,
+        combinationId: assignment.combinationId,
+        durationMinutes: durationMinutes ?? null,
+        shiftId: shift?.id,
+        tags,
+        generalNote,
+        offerNote,
+        foodDrinkNote,
+        seatingNote,
+        excludeFromPacing,
+        createdById: req.user!.sub,
+      },
+      include,
     });
-    guestId = guest.id;
-  }
-
-  const reservation = await prisma.reservation.create({
-    data: {
-      guestId: guestId!,
-      partySize,
-      dateTime,
-      tableId: assignment.tableId,
-      combinationId: assignment.combinationId,
-      durationMinutes: durationMinutes ?? null,
-      shiftId: shift?.id,
-      tags,
-      generalNote,
-      offerNote,
-      foodDrinkNote,
-      seatingNote,
-      excludeFromPacing,
-      createdById: req.user!.sub,
-    },
-    include,
+    return { reservation, shift, rules };
   });
+  if ("error" in result) return res.status(result.status!).json({ error: result.error });
+  const { reservation, shift, rules } = result;
 
   // The reservation now exists, so leave it out of the slot's existing covers — otherwise its own
   // party is counted twice (once as "existing", once as the new party).
@@ -187,83 +198,66 @@ router.patch("/:id", async (req, res) => {
   }
   const body = parsed.data;
 
-  const existing = await prisma.reservation.findUnique({ where: { id: req.params.id }, include });
-  if (!existing) {
-    return res.status(404).json({ error: "Reservation not found" });
-  }
-
-  // Table assignment: a combination wins; a plain tableId clears any combination; neither keeps
-  // what's there.
-  let assignment: Assignment = {
-    tableId: existing.tableId,
-    combinationId: existing.combinationId,
-    tableIds: occupiedTableIds(existing),
-  };
-  if (body.combinationId !== undefined || body.tableId !== undefined) {
-    const resolved =
-      body.combinationId !== undefined && body.combinationId !== null
-        ? await resolveAssignment(null, body.combinationId)
-        : await resolveAssignment(body.tableId !== undefined ? body.tableId : existing.tableId, null);
-    if (typeof resolved === "string") return res.status(400).json({ error: resolved });
-    assignment = resolved;
-  }
-
-  const rules = await loadTurnTimes();
-  const dateTime = body.dateTime ?? existing.dateTime;
-  const partySize = body.partySize ?? existing.partySize;
-  const status = body.status ?? existing.status;
-  // Re-resolve the shift whenever the time changes, so pacing/reporting/turn times stay accurate.
-  const shiftId = body.dateTime ? ((await findShiftForDateTime(body.dateTime))?.id ?? null) : existing.shiftId;
-  const durationMinutes = body.durationMinutes !== undefined ? body.durationMinutes : existing.durationMinutes;
-
-  // A table can't literally seat two parties at once, so this blocks the save (unlike the pacing
-  // cap below, which only warns). Re-checked whenever anything that decides which tables are held,
-  // or for how long, actually changes — including reinstating a cancelled reservation. Compared by
-  // value, since the edit form re-sends every field on every save (a note edit shouldn't re-check).
-  const reinstating = !OCCUPYING.includes(existing.status) && OCCUPYING.includes(status);
-  const holdChanging =
-    assignment.tableId !== existing.tableId ||
-    assignment.combinationId !== existing.combinationId ||
-    dateTime.getTime() !== existing.dateTime.getTime() ||
-    partySize !== existing.partySize ||
-    durationMinutes !== existing.durationMinutes ||
-    reinstating;
-  if (holdChanging && OCCUPYING.includes(status)) {
-    const conflict = await findConflict({
-      tableIds: assignment.tableIds,
-      start: dateTime,
-      durationMinutes: reservationDuration(rules, { partySize, shiftId, durationMinutes }),
-      excludeReservationId: existing.id,
-    });
-    if (conflict) {
-      return res.status(409).json({ error: conflictMessage(conflict) });
+  // The whole read-check-write runs under the lock, so two edits to the same reservation can't
+  // overwrite each other either (lib/tableLock.ts).
+  const result = await withTableHoldLock(async (tx) => {
+    const existing = await tx.reservation.findUnique({ where: { id: req.params.id }, include });
+    if (!existing) {
+      return { error: "Reservation not found", status: 404 };
     }
-  }
 
-  const plan = planStatusTransition(existing.status, status, existing);
-
-  let cap: { overCap: boolean; capDetail: string | null } = { overCap: false, capDetail: null };
-  if (
-    body.partySize !== undefined ||
-    body.dateTime !== undefined ||
-    body.status !== undefined ||
-    body.excludeFromPacing !== undefined
-  ) {
-    cap = await checkPacingCap({
-      dateTime,
-      partySize,
-      shiftId,
-      excludeId: existing.id,
-      excludeFromPacing: body.excludeFromPacing ?? existing.excludeFromPacing,
-    });
-    if (cap.overCap) {
-      console.warn(`[pacing] reservation ${existing.id} update exceeds cap: ${cap.capDetail}`);
+    // Table assignment: a combination wins; a plain tableId clears any combination; neither keeps
+    // what's there.
+    let assignment: Assignment = {
+      tableId: existing.tableId,
+      combinationId: existing.combinationId,
+      tableIds: occupiedTableIds(existing),
+    };
+    if (body.combinationId !== undefined || body.tableId !== undefined) {
+      const resolved =
+        body.combinationId !== undefined && body.combinationId !== null
+          ? await resolveAssignment(tx, null, body.combinationId)
+          : await resolveAssignment(tx, body.tableId !== undefined ? body.tableId : existing.tableId, null);
+      if (typeof resolved === "string") return { error: resolved, status: 400 };
+      assignment = resolved;
     }
-  }
 
-  const { combinationId: _c, tableId: _t, ...plainFields } = body;
-  const now = new Date();
-  const { reservation, updatedTables } = await prisma.$transaction(async (tx) => {
+    const rules = await loadTurnTimes(tx);
+    const dateTime = body.dateTime ?? existing.dateTime;
+    const partySize = body.partySize ?? existing.partySize;
+    const status = body.status ?? existing.status;
+    // Re-resolve the shift whenever the time changes, so pacing/reporting/turn times stay accurate.
+    const shiftId = body.dateTime ? ((await findShiftForDateTime(body.dateTime, tx))?.id ?? null) : existing.shiftId;
+    const durationMinutes = body.durationMinutes !== undefined ? body.durationMinutes : existing.durationMinutes;
+
+    // A table can't literally seat two parties at once, so this blocks the save (unlike the pacing
+    // cap below, which only warns). Re-checked whenever anything that decides which tables are held,
+    // or for how long, actually changes — including reinstating a cancelled reservation. Compared by
+    // value, since the edit form re-sends every field on every save (a note edit shouldn't re-check).
+    const reinstating = !OCCUPYING.includes(existing.status) && OCCUPYING.includes(status);
+    const holdChanging =
+      assignment.tableId !== existing.tableId ||
+      assignment.combinationId !== existing.combinationId ||
+      dateTime.getTime() !== existing.dateTime.getTime() ||
+      partySize !== existing.partySize ||
+      durationMinutes !== existing.durationMinutes ||
+      reinstating;
+    if (holdChanging && OCCUPYING.includes(status)) {
+      const conflict = await findConflict(tx, {
+        tableIds: assignment.tableIds,
+        start: dateTime,
+        durationMinutes: reservationDuration(rules, { partySize, shiftId, durationMinutes }),
+        excludeReservationId: existing.id,
+      });
+      if (conflict) {
+        return { error: conflictMessage(conflict), status: 409 };
+      }
+    }
+
+    const plan = planStatusTransition(existing.status, status, existing);
+
+    const { combinationId: _c, tableId: _t, ...plainFields } = body;
+    const now = new Date();
     const reservation = await tx.reservation.update({
       where: { id: existing.id },
       data: {
@@ -304,8 +298,29 @@ router.patch("/:id", async (req, res) => {
       updatedTables = await tx.restaurantTable.findMany({ where: { id: { in: touched.map((t) => t.id) } } });
     }
 
-    return { reservation, updatedTables };
+    return { reservation, updatedTables, plan, rules };
   });
+  if ("error" in result) return res.status(result.status!).json({ error: result.error });
+  const { reservation, updatedTables, plan, rules } = result;
+
+  let cap: { overCap: boolean; capDetail: string | null } = { overCap: false, capDetail: null };
+  if (
+    body.partySize !== undefined ||
+    body.dateTime !== undefined ||
+    body.status !== undefined ||
+    body.excludeFromPacing !== undefined
+  ) {
+    cap = await checkPacingCap({
+      dateTime: reservation.dateTime,
+      partySize: reservation.partySize,
+      shiftId: reservation.shiftId,
+      excludeId: reservation.id,
+      excludeFromPacing: reservation.excludeFromPacing,
+    });
+    if (cap.overCap) {
+      console.warn(`[pacing] reservation ${reservation.id} update exceeds cap: ${cap.capDetail}`);
+    }
+  }
 
   if (plan.counterDeltas.some((d) => d.field === "visitCount" || d.field === "noShowCount")) {
     await recomputeAutoTags(reservation.guestId);

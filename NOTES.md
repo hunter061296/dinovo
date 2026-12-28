@@ -61,13 +61,11 @@ real is the same fix as above; both endpoints would call the same
 
 ## Corners cut for MVP speed, phase by phase
 
-- **Auth (Phase 2)**: JWTs aren't revocable before expiry. Deactivating a user
-  blocks new logins, `/auth/me`, and new live-update (Socket.io) connections,
-  but a token already issued stays valid for the rest of the API for up to its
-  12h expiry, and a socket that's already connected stays connected (the token
-  is checked once, at handshake). Fine for a single trusted location; would
-  want a shorter expiry or a server-side revocation list before this leaves
-  one restaurant's control.
+- **Auth (Phase 2)**: every API request and socket handshake checks the account in the
+  database (`server/src/lib/session.ts`), so deactivating someone, changing their role, or
+  resetting their password takes effect immediately, and their open screens are disconnected.
+  Logging out only clears the token on that device. There's no self-service "forgot password"
+  (that needs email); an admin resets it from the Users page.
 - **Floor plan (Phase 3)**: no collision detection when dragging — tables can
   be dropped on top of each other. The canvas scales to fit a tablet screen
   but doesn't pan/zoom, so a much larger floor plan (50+ tables) would get
@@ -126,6 +124,8 @@ real is the same fix as above; both endpoints would call the same
   table or section. The check only re-runs when the table, time, party size
   or duration actually changes, so editing a note on a reservation that
   overlaps pre-existing data never gets blocked.
+  Checking and saving happen under one database lock (`server/src/lib/tableLock.ts`), so two
+  hosts booking the same table at the same moment can't both succeed.
 - **Table combinations**: predefined only (Floor Plan settings → Combined
   tables) — a host can't push two arbitrary tables together on the fly. A
   reservation on a combination stores the combination's lowest-numbered table
