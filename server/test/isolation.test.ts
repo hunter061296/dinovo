@@ -145,6 +145,6 @@ describe("the scoped database client", () => {
   it("is the only client routes use, apart from the known exceptions", () => {
     const dir = path.join(__dirname, "../src/routes");
     const plain = readdirSync(dir).filter((f) => readFileSync(path.join(dir, f), "utf8").includes('from "../lib/prisma"'));
-    expect(plain.sort()).toEqual(["auth.ts", "platform.ts", "users.ts"]);
+    expect(plain.sort()).toEqual(["auth.ts", "platform.ts", "public.ts", "users.ts"]);
   });
 });

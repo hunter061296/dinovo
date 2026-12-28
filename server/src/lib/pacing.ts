@@ -5,7 +5,7 @@ import { toZonedISODate, zonedDayBounds, zonedParts } from "./time";
 // A cancelled or no-show reservation never occupied a seat, so it shouldn't count against the cap.
 // Mirrors client/src/lib/pacing.ts's COUNTED_STATUSES.
 const COUNTED_STATUSES: ReservationStatus[] = ["BOOKED", "SEATED", "COMPLETED"];
-const SLOT_MINUTES = 30;
+export const SLOT_MINUTES = 30;
 
 // Mirrors client/src/lib/pacing.ts's slotMinutesFor, in the restaurant's timezone.
 export function slotMinutesFor(dateTime: Date, tz: string, slotSize = SLOT_MINUTES): number {

@@ -10,6 +10,11 @@ export interface Restaurant {
   website: string | null;
   // How far ahead staff can book without being asked to confirm.
   maxAdvanceDays: number;
+  // The guest booking page, at /book/<slug>.
+  slug: string | null;
+  onlineBooking: boolean;
+  onlineMinNoticeMinutes: number;
+  onlineMaxPartySize: number;
 }
 
 export interface Closure {

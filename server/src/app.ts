@@ -15,6 +15,7 @@ import turnTimeRoutes from "./routes/turnTimes";
 import combinationRoutes from "./routes/combinations";
 import blockRoutes from "./routes/blocks";
 import restaurantRoutes from "./routes/restaurant";
+import publicRoutes from "./routes/public";
 import platformRoutes from "./routes/platform";
 
 export function createApp() {
@@ -46,6 +47,7 @@ export function createApp() {
   app.use("/api/table-combinations", combinationRoutes);
   app.use("/api/table-blocks", blockRoutes);
   app.use("/api/restaurant", restaurantRoutes);
+  app.use("/api/public", publicRoutes);
   app.use("/api/platform", platformRoutes);
 
   app.use("/api", (_req, res) => res.status(404).json({ error: "Not found" }));
